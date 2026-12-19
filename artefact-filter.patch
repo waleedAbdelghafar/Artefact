@@ -119,7 +119,7 @@ index 0000000..e327e26
 +}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
 new file mode 100644
-index 0000000..d0a38d3
+index 0000000..f0a1c5c
 --- /dev/null
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
 @@ -0,0 +1,211 @@
@@ -214,7 +214,7 @@ index 0000000..d0a38d3
 +        keep(base)
 +    }
 +
-+    GlassMenuLayout(anchor, onDismiss, width = 292.dp, maxHeight = 560.dp) {
++    GlassMenuLayout(anchor, onDismiss, width = 292.dp, maxHeight = 640.dp) {
 +        // the search: typing narrows the list under it as it is typed
 +        Row(
 +            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
