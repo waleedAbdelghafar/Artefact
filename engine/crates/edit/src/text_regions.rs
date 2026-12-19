@@ -367,6 +367,7 @@ fn shape_source(
     fonts: &Dict,
     name: &str,
     text: &str,
+    direction: Option<bool>,
 ) -> Result<Option<(Vec<u8>, pdfcraft_fonts::source_shaping::ShapedRun, String)>, EditError> {
     if !pdfcraft_fonts::source_shaping::required(text) {
         return Ok(None);
@@ -393,7 +394,7 @@ fn shape_source(
         }
         if let Some(bytes) = face {
             let covers = pdfcraft_fonts::embedding::covers(&bytes, text);
-            let shaped = pdfcraft_fonts::source_shaping::shape(&bytes, text);
+            let shaped = pdfcraft_fonts::source_shaping::shape_with_direction(&bytes, text, direction);
             if debug {
                 eprintln!("shape_source: covers={covers}, shape={:?}", shaped.as_ref().err());
             }
@@ -955,7 +956,7 @@ pub(super) fn rewrite_styled_block(
             }
             let segment = items.get(at..end).unwrap_or_default();
             let string: String = segment.iter().map(|v| v.0).collect();
-            if let Some((_, shaped, _)) = shape_source(doc, &fonts, &item.2, &string)? {
+            if let Some((_, shaped, _)) = shape_source(doc, &fonts, &item.2, &string, style.direction)? {
                 let source = lines.get(item.1).unwrap_or(first);
                 let scale =
                     overrides.get(&item.1).and_then(|r| r.scale).or(style.scale).map_or(source.origin.state.scale, |s| (s / 100.0).clamp(0.1, 10.0));
@@ -1183,7 +1184,7 @@ pub(super) fn rewrite_styled_block(
             }
             segment_advances.insert((row_index, at), row.get(at..end).unwrap_or_default().iter().map(&advance).sum::<f64>());
             let string: String = row.get(at..end).unwrap_or_default().iter().map(|v| v.0).collect();
-            if let Some((bytes, shaped, family)) = shape_source(doc, &fonts, &item.2, &string)? {
+            if let Some((bytes, shaped, family)) = shape_source(doc, &fonts, &item.2, &string, style.direction)? {
                 shaped_runs.insert((row_index, at), (bytes, shaped, family));
             }
             at = end;
@@ -1244,6 +1245,15 @@ pub(super) fn rewrite_styled_block(
                 crate::added::Align::Right => available - w,
                 _ => 0.0,
             };
+        // Justified: every row but the paragraph's last takes up the width left over, split across
+        // its word gaps, so the row still reads as one line of the same face. A row with one word
+        // (or none) has no gap to widen and stays where it is.
+        let gaps = if matches!(align, crate::added::Align::Justify) && row_index + 1 < rows.len() {
+            row.iter().filter(|c| c.0 == ' ').count()
+        } else {
+            0
+        };
+        let gap = if gaps > 0 && available > w { (available - w) / gaps as f64 } else { 0.0 };
         let mut pos = 0;
         while pos < row.len() {
             let Some(item) = row.get(pos) else { break };
@@ -1335,7 +1345,9 @@ pub(super) fn rewrite_styled_block(
                     let code = u16::try_from(i + 1).map_err(|_| EditError::Invalid("shaped glyph limit".into()))?;
                     shown_glyphs.push(Object::String(PdfString::literal(code.to_be_bytes().to_vec())));
                     pen = target + shown.width(u32::from(code)) * 1000.0;
-                    extra += char_spacing * glyph.text.chars().count() as f64 + word_spacing * glyph.text.matches(' ').count() as f64;
+                    extra += char_spacing * glyph.text.chars().count() as f64
+                        + word_spacing * glyph.text.matches(' ').count() as f64
+                        + gap * glyph.text.matches(' ').count() as f64;
                 }
                 if !shown_glyphs.is_empty() {
                     block_ops.push(Op::new("TJ", vec![Object::Array(shown_glyphs)]));
@@ -1373,7 +1385,7 @@ pub(super) fn rewrite_styled_block(
                 block_ops.push(Op::new("S", vec![]));
             }
             block_ops.push(Op::new("Q", vec![]));
-            x += segment_width;
+            x += segment_width + gap * string.matches(' ').count() as f64;
             pos = end;
         }
         baseline -= if style.line_spacing.is_none() && style.size.is_none() {
