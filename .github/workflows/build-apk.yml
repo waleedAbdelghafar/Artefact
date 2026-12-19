@@ -58,6 +58,17 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" >/dev/null
 
+      # the runners' plugin downloads fail now and then: they are fetched first, with a few tries
+      - name: Fetch Gradle plugins
+        working-directory: android
+        run: |
+          for i in 1 2 3 4; do
+            ./gradlew help --no-daemon --no-configuration-cache -q && exit 0
+            echo "Gradle plugin fetch failed (try $i of 4), trying again"
+            sleep $((i * 20))
+          done
+          exit 1
+
       # arm64-v8a: the one ABI a phone installs (an x86_64 build only runs on an emulator)
       - name: Build the debug APK
         working-directory: android

@@ -52,6 +52,18 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865" >/dev/null
 
+      # the runners' plugin downloads fail now and then ("Plugin ... was not found in any of the
+      # following sources"): they are fetched first, with a few tries, as ci.yml does
+      - name: Fetch Gradle plugins
+        working-directory: android
+        run: |
+          for i in 1 2 3 4; do
+            ./gradlew help --no-daemon --no-configuration-cache -q && exit 0
+            echo "Gradle plugin fetch failed (try $i of 4), trying again"
+            sleep $((i * 20))
+          done
+          exit 1
+
       - name: Render
         working-directory: android
         env:
