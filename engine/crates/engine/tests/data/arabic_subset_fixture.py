@@ -90,20 +90,12 @@ def main():
     def hexstr(b):
         return b"<" + b.hex().encode() + b">"
 
-    # One glyph at a time, positioned: logical order in the content stream (so the text reads
-    # correctly), right to left on the page when the text is Arabic. Nothing joins the letters:
-    # the subset has no GSUB, which is the point of the fixture.
+    # The run is written the way a PowerPoint export writes it: one string of glyph ids in visual
+    # order (right to left for Arabic), so the page reads correctly, and nothing joins the letters
+    # because the subset has no GSUB. That is the shape the editor refuses to shape.
     rtl = any(0x0600 <= ord(c) <= 0x06FF for c in text)
-    x = 360.0 if rtl else 40.0
-    shown = []
-    for g, adv in glyph_ids:
-        w = adv * SIZE / upem
-        if rtl:
-            x -= w
-        shown.append(b"1 0 0 1 %.2f 100 Tm <%04X> Tj" % (x, g))
-        if not rtl:
-            x += w
-    shown = b"\n".join(shown)
+    order = list(reversed(glyph_ids)) if rtl else glyph_ids
+    shown = b"<" + b"".join(struct.pack(">H", g) for g, _ in order).hex().encode() + b"> Tj"
     tw = round(sum(a for _, a in glyph_ids) * SIZE / upem, 2)
 
     objs = []
@@ -112,7 +104,7 @@ def main():
     objs.append(
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
     )
-    content = b"BT /F1 %.2f Tf\n" % SIZE + shown + b"\nET"
+    content = b"BT /F1 %.2f Tf 40 100 Td " % SIZE + shown + b" ET"
     objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
 
     descendants = (

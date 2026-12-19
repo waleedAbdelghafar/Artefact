@@ -18,10 +18,13 @@ use pdfcraft_render::{PageRenderer, RenderRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The text the fixture is set in, and the text the edit puts there: an extra mark and digits, so
-/// shaping, marks and a mixed direction all have to survive.
+/// The text the fixture is set in, and the text the edit puts there: the same characters in the
+/// other order, so the edit stays inside what the subset holds and the refusal is the one the app
+/// showed him (a face that cannot shape), not a face that is simply missing a glyph.
 const BEFORE: &str = "سَلَام عَلَيْكُم";
-const AFTER: &str = "سَلَامٌ عَلَيْكُم ١٢٣";
+const AFTER: &str = "عَلَيْكُم سَلَام";
+/// A second edit, once the full face is in the page: a mark and digits the subset never had.
+const EXTRA: &str = "سَلَامٌ عَلَيْكُم ١٢٣";
 
 fn proof_dir() -> PathBuf {
     let dir = PathBuf::from(std::env::var("PROOF_DIR").unwrap_or_else(|_| "target/proof".into()));
@@ -137,9 +140,11 @@ fn arabic_subset_proof() {
     });
     println!("after save and reopen: {:?} in {:?}", kept.editor_text.chars().count(), kept.base_font);
 
+    // 5) A second edit on the saved file needs no import at all, and reaches characters the
+    // subset never held: a mark and digits.
     let again = reopened.iter().position(|b| b.editor_text == AFTER).expect("the edited paragraph");
-    s.apply(re, Edit::EditTextBlock { page: 0, block: again, text: BEFORE.into(), style }).expect("second edit");
+    s.apply(re, Edit::EditTextBlock { page: 0, block: again, text: EXTRA.into(), style }).expect("second edit");
     let last = s.get(re).unwrap().text_blocks(0);
-    assert!(last.iter().any(|b| b.editor_text == BEFORE), "the second edit landed");
-    println!("second edit on the saved file: ok");
+    assert!(last.iter().any(|b| b.editor_text == EXTRA), "the second edit landed");
+    println!("second edit on the saved file, with a mark and digits: ok");
 }
