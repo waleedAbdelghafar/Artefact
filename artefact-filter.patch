@@ -1061,7 +1061,7 @@ index 43abb6e..24fd902 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..7effdac
+index 0000000..27d94f0
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 @@ -0,0 +1,270 @@
@@ -1123,17 +1123,17 @@ index 0000000..7effdac
 +            listOf("Phone", "Giza", "800"),
 +            listOf("Monitor", "Cairo", "450"),
 +            listOf("Keyboard", "Cairo", "120"),
-+            listOf("Chair", "Alexandria", "900"),
++            listOf("Chair", "Giza", "900"),
 +            listOf("Desk", "Giza", "1,500"),
 +            listOf("Lamp", "Cairo", "60"),
-+            listOf("Shelf", "Alexandria", "300"),
++            listOf("Shelf", "Giza", "300"),
 +        )
 +        private val info = SheetInfo("Budget", (rows.size + 1).toUInt(), 3u, 0u, 0u, true, false, null)
 +
 +        /** Rows the filter took out, as the engine would hide them. */
 +        var hidden: Set<Int> = emptySet()
 +
-+        /** The city column is coloured: Cairo green, Giza yellow, Alexandria written in blue. */
++        /** The city column is coloured: Cairo green, Giza yellow, and Giza's text written in blue. */
 +        private fun fillAt(row: Int, col: Int): UInt? = when {
 +            row == 0 -> if (col < 3) 0xFFF1F3F5u else null
 +            col != 1 -> null
@@ -1144,7 +1144,7 @@ index 0000000..7effdac
 +
 +        private fun inkAt(row: Int, col: Int): UInt = when {
 +            row == 0 -> 0xFF1C1C1Eu
-+            col == 1 && rows[row - 1][1] == "Alexandria" -> 0xFF2C6DB5u
++            col == 1 && rows[row - 1][1] == "Giza" -> 0xFF2C6DB5u
 +            else -> 0xFF141416u
 +        }
 +
@@ -1329,7 +1329,7 @@ index 0000000..7effdac
 +        // picking a colour: only the rows whose cell is that colour stay
 +        ui.runOnIdle { setPanel(null) }
 +        runBlocking {
-+            grid.filterByColour(1, FilterColour(0xFFC9F2D0u, font = false, count = 4))
++            grid.filterByColour(1, FilterColour(0xFFFFF2A8u, font = false, count = 4))
 +            grid.loadLayout()
 +        }
 +        shoot(activity, "07-filtered-by-fill-colour.png")
