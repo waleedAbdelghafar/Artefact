@@ -341,8 +341,77 @@ index 0000000..498030e
 +        if (chosen) GlassIcon(LucideIcons.Check, null, Modifier.size(18.dp).padding(start = 10.dp))
 +    }
 +}
+diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetValidation.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetValidation.kt
+new file mode 100644
+index 0000000..45a33eb
+--- /dev/null
++++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetValidation.kt
+@@ -0,0 +1,63 @@
++package com.chethan616.clearpdf.ui.sheets
++
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import com.chethan616.clearpdf.R
++import com.chethan616.clearpdf.ui.LucideIcons
++import com.chethan616.clearpdf.ui.glass.GlassMenuItem
++import com.chethan616.clearpdf.ui.glass.GlassMenuLayout
++import com.chethan616.clearpdf.ui.glass.MenuRows
++
++/** What a list validation makes of a value typed into its cell. */
++internal enum class ValidationVerdict {
++    /** The value is one of the list's options, or the cell takes anything. */
++    Ok,
++
++    /** Excel would ask before keeping it (warning or information); the app keeps it and says why. */
++    Warn,
++
++    /** Excel would refuse it (stop); the cell keeps what it had. */
++    Refuse,
++}
++
++/**
++ * What a list validation makes of [text]: one of its options passes, an empty cell passes when the
++ * validation allows blanks, and anything else is refused or warned about as the file's error style
++ * says. A cell with no list validation takes anything.
++ */
++internal fun listValidationVerdict(validation: CellValidation?, text: String): ValidationVerdict {
++    if (validation == null || validation.kind != "list" || validation.options.isEmpty()) return ValidationVerdict.Ok
++    if (text.isEmpty() && validation.allowBlank) return ValidationVerdict.Ok
++    if (validation.options.any { it == text }) return ValidationVerdict.Ok
++    return if (validation.errorStyle == "stop") ValidationVerdict.Refuse else ValidationVerdict.Warn
++}
++
++/**
++ * The list a cell's validation offers, as a menu under the cell: every option with a tick on the one
++ * the cell holds, and a pick written into the cell.
++ */
++@Composable
++internal fun CellListMenu(
++    options: List<String>,
++    current: String,
++    anchor: Rect,
++    onPick: (String) -> Unit,
++    onDismiss: () -> Unit,
++) {
++    GlassMenuLayout(anchor, onDismiss, width = 240.dp, maxHeight = 420.dp) {
++        MenuRows(
++            buildList {
++                for (o in options) {
++                    add(
++                        GlassMenuItem(
++                            if (o.isEmpty()) stringResource(R.string.sheet_filter_blanks) else o,
++                            if (o == current) LucideIcons.Check else null,
++                        ) { onPick(o); onDismiss() },
++                    )
++                }
++            },
++        ) { item -> item.onClick() }
++    }
++}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
-index 6cfd197..4bd4713 100644
+index 6cfd197..dbad90a 100644
 --- a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 @@ -183,7 +183,7 @@ internal class SheetLayout(val info: SheetInfo, val colX: FloatArray, val rowY:
@@ -363,7 +432,7 @@ index 6cfd197..4bd4713 100644
  
  /**
   * A cell made ready to draw, once, when its block arrives: the area its fill and text take (its
-@@ -251,6 +251,15 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+@@ -251,6 +251,18 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
      /** Bumped when the workbook changed: the layout and cells are fetched again. */
      var version by mutableIntStateOf(0)
  
@@ -373,13 +442,16 @@ index 6cfd197..4bd4713 100644
 +    internal var savedInFile by mutableStateOf(false)
 +    /** Whether the table is being filtered: the header arrows show, and the dock's filter reads on. */
 +    internal var filtering by mutableStateOf(false)
++    /** The data validation covering the chosen cell, when the file gives it one. */
++    internal var validation by mutableStateOf<CellValidation?>(null)
++
 +    /** What each column the filter read shows, by row: its text and the two colours a filter can use. */
 +    private val columnCells = HashMap<Int, Map<Int, FilterCell>>()
 +
      internal suspend fun loadSheets() {
          sheets = runCatching { eng.command { sheets(docId) } }.getOrDefault(emptyList())
          if (sheets.getOrNull(current)?.hidden != false) current = sheets.indexOfFirst { !it.hidden }.coerceAtLeast(0)
-@@ -264,12 +273,18 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+@@ -264,12 +276,18 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
          hits = emptyList()
          pan = Offset.Zero
          pictures = emptyList()
@@ -398,7 +470,7 @@ index 6cfd197..4bd4713 100644
          val rows = min(info.rows.toInt() + SPARE_ROWS, 20_000)
          val cols = min(info.cols.toInt() + SPARE_COLS, 2_000)
          val loaded = runCatching {
-@@ -285,7 +300,12 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+@@ -285,7 +303,12 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
          // the cells were made ready against the old layout's merges: they are fetched again
          blocks.clear()
          texted.clear()
@@ -411,7 +483,7 @@ index 6cfd197..4bd4713 100644
          pictures = runCatching {
              eng.command {
                  sheetPictures(docId, sheet.toUInt()).mapNotNull { p ->
-@@ -372,6 +392,199 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+@@ -372,6 +395,216 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
      fun changed() {
          version++
      }
@@ -444,6 +516,23 @@ index 6cfd197..4bd4713 100644
 +
 +    /** What the cell at [row], [col] shows, as the filter read that column. */
 +    internal fun columnText(col: Int, row: Int): String = columnCells[col]?.get(row)?.text.orEmpty()
++
++    /**
++     * Read the validation the chosen cell falls under, so the grid can draw Excel's in-cell arrow and
++     * the editor can hold a typed value to the list. Only a list with options is kept: the app has no
++     * dropdown for anything else.
++     */
++    internal suspend fun loadValidation() {
++        val a = active
++        if (a == null || a.row0 != a.row1 || a.col0 != a.col1) {
++            validation = null
++            return
++        }
++        val sheet = current
++        val found = runCatching { eng.command { cellValidation(docId, sheet.toUInt(), a.row0, a.col0) } }.getOrNull()
++        if (sheet != current) return
++        validation = found?.takeIf { it.kind == "list" && it.options.isNotEmpty() && it.dropdown }
++    }
 +
 +    /** Read every cell of [col] from the sheet itself, so the filter can list what it holds. */
 +    internal suspend fun readColumn(col: Int): Map<Int, FilterCell> {
@@ -611,27 +700,53 @@ index 6cfd197..4bd4713 100644
  }
  
  @Composable
-@@ -439,6 +652,8 @@ fun SheetGrid(
+@@ -439,6 +672,10 @@ fun SheetGrid(
      /** A range was chosen or changed (a drag, a long press, a column or row heading). */
      onRange: (() -> Unit)? = null,
      onResize: ((Boolean, Int, Float) -> Unit)? = null,
 +    /** A tap on a column's filter arrow: the column, and where the arrow is on the grid. */
 +    onFilterArrow: ((Int, Offset) -> Unit)? = null,
++    /** A tap on the chosen cell's list arrow: its row, its column, and where the arrow is on the grid. */
++    onDropdown: ((Int, Int, Offset) -> Unit)? = null,
  ) {
      val c = pdfColors
      val sheetSurface = if (c.dark) Color(0xFF1F1F1F) else Color.White
-@@ -546,6 +761,7 @@ fun SheetGrid(
+@@ -465,6 +702,8 @@ fun SheetGrid(
+                 }
+             }
+         }
++        // the chosen cell's validation, for the list arrow and for holding a typed value to the list
++        LaunchedEffect(state.active, state.version, state.current) { state.loadValidation() }
+         // a hit brought into view: its cell near the top left, under the heading strips
+         LaunchedEffect(state.hit, state.hits) {
+             val h = state.hits.getOrNull(state.hit) ?: return@LaunchedEffect
+@@ -546,6 +785,8 @@ fun SheetGrid(
              }
          }
          val resize = androidx.compose.runtime.rememberUpdatedState(onResize)
 +        val filterArrow = androidx.compose.runtime.rememberUpdatedState(onFilterArrow)
++        val listArrow = androidx.compose.runtime.rememberUpdatedState(onDropdown)
          var guide by remember(l) { mutableStateOf<Pair<Boolean, Float>?>(null) }
          fun divider(p: Offset): HeaderDivider? {
              if (resize.value == null) return null
-@@ -575,6 +791,13 @@ fun SheetGrid(
+@@ -575,6 +816,27 @@ fun SheetGrid(
                      detectTapGestures(
                          onPress = { flinger[0]?.cancel() },
                          onTap = { p ->
++                            // the chosen cell's list arrow comes before anything else on the grid
++                            state.validation?.let { v ->
++                                val act = state.active
++                                if (v.dropdown && v.kind == "list" && v.options.isNotEmpty() && act != null && act.row0 == act.row1 && act.col0 == act.col1) {
++                                    val box = validationArrowBox(l, state, k, px, act.row0.toInt(), act.col0.toInt())
++                                    val y = p.y - room.value
++                                    val reach = 4f * px
++                                    if (box != null && p.x >= box.left - reach && p.x <= box.right + reach && y >= box.top - reach && y <= box.bottom + reach) {
++                                        feel(com.chethan616.clearpdf.ui.glass.Feel.Tick)
++                                        listArrow.value?.invoke(act.row0.toInt(), act.col0.toInt(), box.center)
++                                        return@detectTapGestures
++                                    }
++                                }
++                            }
 +                            val f = state.filter?.takeIf { state.filtering }
 +                            val arrow = f?.let { filterArrowAt(l, state, px * state.scale, px, p - Offset(0f, room.value), it.headerRow) }
 +                            if (arrow != null) {
@@ -642,17 +757,61 @@ index 6cfd197..4bd4713 100644
                              val whole = headingAt(p)
                              if (whole != null) {
                                  state.selected = whole
-@@ -716,6 +939,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -709,6 +971,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+     val grid = rememberSheetGrid(eng, doc.id)
+     val scope = rememberCoroutineScope()
+     val density = LocalDensity.current
++    // what a list validation says when the file gives no message of its own
++    val listRefused = stringResource(R.string.sheet_validation_refused)
++    val listWarning = stringResource(R.string.sheet_validation_warning)
+     val feel = com.chethan616.clearpdf.ui.glass.rememberFeel()
+     var searching by remember { mutableStateOf(false) }
+     var query by remember { mutableStateOf("") }
+@@ -716,6 +981,11 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
      var input by remember { mutableStateOf("") }
      var menuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
      var fillMenuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 +    // the column whose filter is open, and where its arrow is on the screen
 +    var filterAt by remember { mutableStateOf<Pair<Int, androidx.compose.ui.geometry.Rect>?>(null) }
++    // the chosen cell whose list is open: its row, its column, and where its arrow is on the screen
++    var listAt by remember { mutableStateOf<Triple<Int, Int, androidx.compose.ui.geometry.Rect>?>(null) }
 +    var gridOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
      // the status bar's room whether or not it shows, so the sheet doesn't jump when it hides (#164)
      @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
      val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + 64.dp.toPx() } +
-@@ -810,6 +1036,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -762,15 +1032,27 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+                 .onFailure { vm.tell(it.userMessage) }
+         }
+     }
+-    fun commit() {
+-        val s = grid.active ?: grid.selected ?: return
+-        editing = false
++    fun put(s: CellSpan, value: String) {
+         scope.launch {
+-            runCatching { eng.command { sheetSetCell(doc.id, grid.current.toUInt(), s.row0, s.col0, input) } }
++            runCatching { eng.command { sheetSetCell(doc.id, grid.current.toUInt(), s.row0, s.col0, value) } }
+                 .onSuccess { after() }
+                 .onFailure { vm.tell(it.userMessage) }
+         }
+     }
++    fun commit() {
++        val s = grid.active ?: grid.selected ?: return
++        editing = false
++        // Excel's list validation: a value the list does not hold is refused, or kept with the file's
++        // own warning, as its error style says
++        when (listValidationVerdict(grid.validation, input)) {
++            ValidationVerdict.Refuse -> vm.tell(grid.validation?.errorMessage?.ifEmpty { listRefused } ?: listRefused)
++            ValidationVerdict.Warn -> {
++                put(s, input)
++                vm.tell(grid.validation?.errorMessage?.ifEmpty { listWarning } ?: listWarning)
++            }
++            ValidationVerdict.Ok -> put(s, input)
++        }
++    }
+ 
+     // Full screen while reading (#164), as the PDF viewer: the bars slide away as the sheet scrolls and
+     // a tap brings them back. They stay while a cell is chosen, typed in or searched for.
+@@ -810,6 +1092,17 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
          Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
              SheetGrid(
                  grid, top = topPx,
@@ -663,10 +822,14 @@ index 6cfd197..4bd4713 100644
 +                    val p = gridOrigin + at
 +                    filterAt = col to androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + 1f, p.y + 1f)
 +                },
++                onDropdown = { row, col, at ->
++                    val p = gridOrigin + at
++                    listAt = Triple(row, col, androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + 1f, p.y + 1f))
++                },
                  onResize = if (!doc.name.endsWith(".xlsx", ignoreCase = true)) null else { column, index, points ->
                      val label = if (column) columnName(index) else (index + 1).toString()
                      if (column) run("home.columnWidth", mapOf("cols" to "$label:$label", "width" to points / 0.75f))
-@@ -1136,6 +1369,18 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -1136,6 +1429,18 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                              DockKey(LucideIcons.WrapText, stringResource(R.string.sheet_wrap)) { run("home.wrapText") }
                              DockKey(LucideIcons.Percent, stringResource(R.string.sheet_percent)) { run("home.percent") }
                              DockKey(LucideIcons.Hash, stringResource(R.string.sheet_comma)) { run("home.comma") }
@@ -685,10 +848,21 @@ index 6cfd197..4bd4713 100644
                              DockKey(LucideIcons.RowsAdd, stringResource(R.string.sheet_insert_row)) { run("home.insertRows") }
                              DockKey(LucideIcons.ColumnsAdd, stringResource(R.string.sheet_insert_column)) { run("home.insertColumns") }
                              DockKey(LucideIcons.Trash2, stringResource(R.string.sheet_clear)) { run("edit.clearContents") }
-@@ -1164,13 +1409,29 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -1164,13 +1469,40 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
          val fills = listOf(R.string.sheet_fill_yellow to "#FFF2A8", R.string.sheet_fill_green to "#C9F2D0", R.string.sheet_fill_blue to "#CFE3FF", R.string.sheet_fill_pink to "#FFD3E0", R.string.sheet_fill_none to "none")
          GlassMenu(at, { fillMenuAt = null }, fills.map { (label, hex) -> GlassMenuItem(stringResource(label), LucideIcons.PaintBucket) { run("home.fillColor", mapOf("color" to hex)) } })
      }
++    listAt?.let { (row, col, at) ->
++        grid.validation?.let { v ->
++            CellListMenu(
++                options = v.options,
++                current = input,
++                anchor = at,
++                onPick = { text -> put(CellSpan(row.toUInt(), col.toUInt(), row.toUInt(), col.toUInt()), text) },
++                onDismiss = { listAt = null },
++            )
++        }
++    }
 +    filterAt?.let { (col, at) ->
 +        SheetFilterPanel(
 +            grid, col, at,
@@ -717,7 +891,37 @@ index 6cfd197..4bd4713 100644
      }
  }
  
-@@ -1506,6 +1767,32 @@ private fun DrawScope.drawSheet(
+@@ -1327,6 +1659,29 @@ private fun DrawScope.drawSheet(
+                     drawRect(accent, box.topLeft, box.size, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f * density))
+                 }
+             }
++            // a cell whose validation offers a list: the arrow Excel puts at its edge, to open it
++            state.validation?.let { v ->
++                val act = state.active
++                if (v.dropdown && v.kind == "list" && v.options.isNotEmpty() && act != null && act.row0 == act.row1 && act.col0 == act.col1) {
++                    validationArrowBox(l, state, k, density, act.row0.toInt(), act.col0.toInt())?.let { box ->
++                        drawRoundRect(
++                            if (dark) Color(0xFF3A3B3D) else Color(0xFFE8EBF1),
++                            box.topLeft, box.size, androidx.compose.ui.geometry.CornerRadius(box.height * 0.28f),
++                        )
++                        val cx = box.center.x
++                        val cy = box.center.y
++                        val w = box.width * 0.26f
++                        val h = box.height * 0.2f
++                        val arrow = androidx.compose.ui.graphics.Path().apply {
++                            moveTo(cx - w, cy - h)
++                            lineTo(cx + w, cy - h)
++                            lineTo(cx, cy + h)
++                            close()
++                        }
++                        drawPath(arrow, ink.copy(alpha = 0.75f))
++                    }
++                }
++            }
+             // the search hit in this region: an accent ring round its cell
+             found?.let { f ->
+                 val r = f.row0.toInt()
+@@ -1506,6 +1861,32 @@ private fun DrawScope.drawSheet(
      }
      drawLine(lineC, Offset(0f, head.y), Offset(size.width, head.y), 1f)
      drawLine(lineC, Offset(head.x, 0f), Offset(head.x, size.height), 1f)
@@ -750,7 +954,7 @@ index 6cfd197..4bd4713 100644
  }
  
  /**
-@@ -1606,6 +1893,44 @@ private fun Modifier.panZoomFling(
+@@ -1606,6 +1987,63 @@ private fun Modifier.panZoomFling(
      }
  }
  
@@ -775,6 +979,25 @@ index 6cfd197..4bd4713 100644
 +    if (size < 9f * density) return null
 +    val right = x1 - 3f * density
 +    val top = y0 + (y1 - y0 - size) / 2f
++    return Rect(right - size, top, right, top + size)
++}
++
++/**
++ * The list arrow's box inside cell [row], [col], in the grid's own pixels with its top at 0: a small
++ * button at the cell's right edge, as wide as it is tall. Null when the cell is off the grid or too
++ * small to press.
++ */
++internal fun validationArrowBox(l: SheetLayout, state: SheetGridState, k: Float, density: Float, row: Int, col: Int): Rect? {
++    if (row < 0 || row + 1 >= l.rowY.size || col < 0 || col + 1 >= l.colX.size) return null
++    val a = sheetCorner(l, state, k, density, row, col)
++    val b = sheetCorner(l, state, k, density, row + 1, col + 1)
++    val h = b.y - a.y
++    val w = b.x - a.x
++    val size = minOf(h, w) * 0.55f
++    // too small to see or to press
++    if (size < 9f * density) return null
++    val right = b.x - 2f * density
++    val top = a.y + (h - size) / 2f
 +    return Rect(right - size, top, right, top + size)
 +}
 +
@@ -1038,10 +1261,10 @@ index d607a0a..cfaa714 100644
      <string name="sheet_insert_column">插入列</string>
      <string name="sheet_clear">清除内容</string>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 43abb6e..24fd902 100644
+index 43abb6e..8fc434a 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -1066,6 +1066,24 @@
+@@ -1066,6 +1066,26 @@
      <string name="sheet_wrap">Wrap text</string>
      <string name="sheet_percent">Percent</string>
      <string name="sheet_comma">Thousands separator</string>
@@ -1063,15 +1286,17 @@ index 43abb6e..24fd902 100644
 +    <string name="sheet_filter_colours">Filter by colour</string>
 +    <string name="sheet_filter_fill_colour">Fill colour</string>
 +    <string name="sheet_filter_font_colour">Text colour</string>
++    <string name="sheet_validation_refused">That value is not one of this cell's list.</string>
++    <string name="sheet_validation_warning">That value is not in this cell's list.</string>
      <string name="sheet_insert_row">Insert row</string>
      <string name="sheet_insert_column">Insert column</string>
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..a7d7308
+index 0000000..aa3b508
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,327 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1191,6 +1416,26 @@ index 0000000..a7d7308
 +            }
 +            return "{}"
 +        }
++
++        override fun cellValidation(doc: ULong, sheet: UInt, row: UInt, col: UInt): CellValidation? =
++            if (col == 1u && row >= 1u) {
++                CellValidation(
++                    kind = "list",
++                    options = listOf("Cairo", "Giza"),
++                    allowBlank = true,
++                    dropdown = true,
++                    inputTitle = "City",
++                    inputMessage = "",
++                    showInput = false,
++                    errorTitle = "Pick a city",
++                    errorMessage = "Pick Cairo or Giza.",
++                    errorStyle = "stop",
++                    showError = true,
++                    formula = "\"Cairo,Giza\"",
++                )
++            } else {
++                null
++            }
 +
 +        override fun sheetFilterByColour(doc: ULong, sheet: UInt, area: CellSpan, col: UInt, rgb: UInt, font: Boolean) {
 +            val c = col.toInt()
@@ -1319,6 +1564,43 @@ index 0000000..a7d7308
 +        shoot(activity, "04-filtered-cairo-only.png")
 +    }
 +
++    @Test fun theListDropdown() {
++        val session = SampleSession()
++        val engine = Engine::class.java.getDeclaredConstructor(MobileSession::class.java).apply { isAccessible = true }.newInstance(session)
++        val grid = SheetGridState(engine, 1u)
++        runBlocking {
++            grid.loadSheets()
++            grid.loadLayout()
++        }
++        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
++        // the menu hangs under the chosen cell, as the arrow there opens it
++        val anchor = Rect(200f, 142f, 260f, 162f)
++        activity.setContent {
++            val overlays = androidx.compose.runtime.remember { com.chethan616.clearpdf.ui.glass.GlassOverlayHost() }
++            ClearTheme(ThemeChoice.Light) {
++                PdfcraftTheme {
++                    androidx.compose.runtime.CompositionLocalProvider(
++                        com.chethan616.clearpdf.ui.glass.LocalGlassOverlayHost provides overlays,
++                    ) {
++                        Box(Modifier.fillMaxSize()) {
++                            SheetGrid(grid, Modifier.fillMaxSize())
++                            CellListMenu(
++                                options = grid.validation?.options ?: listOf("Cairo", "Giza"),
++                                current = grid.columnText(1, 2),
++                                anchor = anchor,
++                                onPick = {},
++                                onDismiss = {},
++                            )
++                            com.chethan616.clearpdf.ui.glass.GlassOverlayLayer(overlays, Modifier.fillMaxSize())
++                        }
++                    }
++                }
++            }
++        }
++        ui.runOnIdle { grid.choose(CellSpan(2u, 1u, 2u, 1u)) }
++        shoot(activity, "08-list-dropdown.png")
++    }
++
 +    @Test fun theSearchAndTheColours() {
 +        val session = SampleSession()
 +        val (grid, activity, setPanel) = sheetWithPanel(session)
@@ -1445,17 +1727,78 @@ index 0000000..d9e9eed
 +        assertEquals(0, compareFilterValues("ADA", "ada"))
 +    }
 +}
+diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetValidationTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetValidationTest.kt
+new file mode 100644
+index 0000000..35d1cc4
+--- /dev/null
++++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetValidationTest.kt
+@@ -0,0 +1,49 @@
++package com.chethan616.clearpdf.ui.sheets
++
++import com.chethan616.clearpdf.core.CellValidation
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++/** What a list validation makes of a typed value, as Excel's error style says. */
++class SheetValidationTest {
++    private fun list(vararg options: String, blank: Boolean = false, style: String = "stop", message: String = "") = CellValidation(
++        kind = "list",
++        options = options.toList(),
++        allowBlank = blank,
++        dropdown = true,
++        inputTitle = "",
++        inputMessage = "",
++        showInput = false,
++        errorTitle = "",
++        errorMessage = message,
++        errorStyle = style,
++        showError = true,
++        formula = "",
++    )
++
++    @Test fun anOptionOfTheListPasses() {
++        assertEquals(ValidationVerdict.Ok, listValidationVerdict(list("Cairo", "Giza"), "Giza"))
++        assertEquals(ValidationVerdict.Ok, listValidationVerdict(list("Cairo", "Giza"), "Cairo"))
++    }
++
++    @Test fun anythingElseIsRefusedWhenTheStyleIsStop() {
++        assertEquals(ValidationVerdict.Refuse, listValidationVerdict(list("Cairo", "Giza"), "Alexandria"))
++        assertEquals(ValidationVerdict.Refuse, listValidationVerdict(list("Cairo", "Giza"), "cairo"))
++    }
++
++    @Test fun aWarningOrInformationStyleKeepsTheValueAndSaysSo() {
++        assertEquals(ValidationVerdict.Warn, listValidationVerdict(list("Cairo", "Giza", style = "warning"), "Alexandria"))
++        assertEquals(ValidationVerdict.Warn, listValidationVerdict(list("Cairo", "Giza", style = "information"), "Alexandria"))
++    }
++
++    @Test fun aBlankCellPassesOnlyWhenTheValidationAllowsBlanks() {
++        assertEquals(ValidationVerdict.Ok, listValidationVerdict(list("Cairo", blank = true), ""))
++        assertEquals(ValidationVerdict.Refuse, listValidationVerdict(list("Cairo", blank = false), ""))
++    }
++
++    @Test fun aCellWithNoListTakesAnything() {
++        assertEquals(ValidationVerdict.Ok, listValidationVerdict(null, "whatever"))
++        val notAList = list().let { it.copy(kind = "whole") }
++        assertEquals(ValidationVerdict.Ok, listValidationVerdict(notAList, "12"))
++    }
++}
 diff --git a/engine/mobile/src/lib.rs b/engine/mobile/src/lib.rs
-index 93aed92..6fad576 100644
+index 93aed92..5f7c731 100644
 --- a/engine/mobile/src/lib.rs
 +++ b/engine/mobile/src/lib.rs
-@@ -1014,6 +1014,25 @@ impl MobileSession {
+@@ -1014,6 +1014,31 @@ impl MobileSession {
          self.with_sheets(doc, |b| b.axes(sheet, row0, rows, col0, cols))
      }
  
 +    /// The filter saved on sheet `sheet` of workbook `doc`, when the file holds one.
 +    pub fn sheet_autofilter(&self, doc: u64, sheet: u32) -> Result<Option<sheets::SheetFilterInfo>, MobileError> {
 +        self.with_sheets(doc, |b| Ok(b.autofilter(sheet)))
++    }
++
++    /// The data validation covering a cell of sheet `sheet`, with a list's options resolved: what the
++    /// app needs to show Excel's in-cell dropdown and to refuse a value the list does not hold.
++    pub fn cell_validation(&self, doc: u64, sheet: u32, row: u32, col: u32) -> Result<Option<sheets::CellValidation>, MobileError> {
++        self.with_sheets(doc, |b| b.validation_at(sheet, row, col))
 +    }
 +
 +    /// Keep the rows of `col` on sheet `sheet` whose cell fill (or, with `font`, whose text) is
@@ -1476,22 +1819,58 @@ index 93aed92..6fad576 100644
      pub fn sheet_cells(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
          self.with_sheets(doc, |b| b.cells(sheet, row0, rows, col0, cols))
 diff --git a/engine/mobile/src/sheets.rs b/engine/mobile/src/sheets.rs
-index a676c95..b80eb09 100644
+index a676c95..beba49e 100644
 --- a/engine/mobile/src/sheets.rs
 +++ b/engine/mobile/src/sheets.rs
-@@ -6,7 +6,7 @@
+@@ -6,7 +6,10 @@
  use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
  
  use gridcraft_engine::core::CellRef;
 -use gridcraft_engine::model::{BorderLine, BorderStyle, Color, HAlign, PatternType, Sheet, Style, Underline, VAlign, Visibility, Workbook};
-+use gridcraft_engine::model::{BorderLine, BorderStyle, Color, FilterCriterion, HAlign, PatternType, Sheet, Style, Underline, VAlign, Visibility, Workbook};
++use gridcraft_engine::model::{
++    BorderLine, BorderStyle, Color, ErrorStyle, FilterCriterion, HAlign, PatternType, Sheet, Style, Underline, VAlign, Validation,
++    ValidationKind, Visibility, Workbook,
++};
  use pdfcraft_render::PageText;
  
  use crate::office::OfficeDoc;
-@@ -140,6 +140,28 @@ pub struct CellView {
+@@ -140,6 +143,61 @@ pub struct CellView {
      pub bottom: CellEdge,
  }
  
++/// The options of a list validation: a literal list (`"a,b,c"`) split at its commas, or the cells a
++/// range source names, read in order. A source that cannot be read offers nothing rather than an
++/// empty choice.
++fn list_options(wb: &Workbook, sheet: u32, v: &Validation) -> Vec<String> {
++    let f = v.f1.trim();
++    if f.is_empty() {
++        return Vec::new();
++    }
++    if f.starts_with('"') {
++        return f.trim_matches('"').split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
++    }
++    let (name, body) = gridcraft_engine::core::split_sheet(f.trim_start_matches('='));
++    let target = match name {
++        None => sheet,
++        Some(n) => match wb.sheets.iter().position(|s| s.name.eq_ignore_ascii_case(&n)) {
++            Some(i) => i as u32,
++            None => return Vec::new(),
++        },
++    };
++    let Some(range) = gridcraft_engine::core::RangeRef::parse(body) else { return Vec::new() };
++    let Some(sh) = wb.sheets.get(target as usize) else { return Vec::new() };
++    let mut out = Vec::new();
++    for r in range.start.row..=range.end.row {
++        for c in range.start.col..=range.end.col {
++            let text = gridcraft_engine::display::cell_text(wb, sh, CellRef::new(r, c));
++            if !text.is_empty() {
++                out.push(text);
++            }
++        }
++    }
++    out
++}
++
 +/// A filter saved in the file, as Excel keeps one: the range it covers, whose first row holds the
 +/// titles, and the values each of its columns keeps.
 +#[derive(Debug, Clone, uniffi::Record)]
@@ -1517,7 +1896,37 @@ index a676c95..b80eb09 100644
  /// Merged cells, rows `row0..=row1`, columns `col0..=col1`.
  #[derive(Debug, Clone, Copy, uniffi::Record)]
  pub struct CellSpan {
-@@ -201,6 +223,28 @@ impl SheetBook {
+@@ -172,6 +230,29 @@ fn rgb(c: Option<[u8; 3]>) -> Option<u32> {
+     c.map(|[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+ }
+ 
++/// A data validation over a cell, as the app offers it: a list's options (a literal list, or the
++/// cells a range source names, already read), and what Excel does with a value that breaks it.
++#[derive(Debug, Clone, uniffi::Record)]
++pub struct CellValidation {
++    /// `list`, `whole`, `decimal`, `date`, `time`, `textLength`, `custom` or `any`.
++    pub kind: String,
++    /// The values a list offers, in the order the source holds them; empty for anything but a list.
++    pub options: Vec<String>,
++    pub allow_blank: bool,
++    /// Whether the in-cell arrow shows (`showDropDown` in the file is its opposite).
++    pub dropdown: bool,
++    pub input_title: String,
++    pub input_message: String,
++    pub show_input: bool,
++    pub error_title: String,
++    pub error_message: String,
++    /// `stop`, `warning` or `information`.
++    pub error_style: String,
++    pub show_error: bool,
++    /// The rule's own formula, for a validation that is not a list (the app shows it, never evaluates it).
++    pub formula: String,
++}
++
+ impl SheetBook {
+     pub(crate) fn open(path: &str, ext: &str, bytes: &[u8], password: Option<&str>) -> Result<SheetBook, MobileError> {
+         let name = crate::office::file_name(path);
+@@ -201,6 +282,28 @@ impl SheetBook {
          self.lock().active().map(|d| d.wb.clone()).unwrap_or_default()
      }
  
@@ -1546,10 +1955,50 @@ index a676c95..b80eb09 100644
      /// Run GridCraft command `command` with `params` on the cells of `area` on sheet `sheet` (they
      /// are selected first, as a tap selects them in the app): the Home tab's formatting, `cell.set`,
      /// inserting and deleting rows and columns, `edit.undo` and `edit.redo`, and the rest.
-@@ -214,6 +258,31 @@ impl SheetBook {
+@@ -214,6 +317,71 @@ impl SheetBook {
          s.execute(command, params).map_err(err)
      }
  
++    /// The data validation covering cell `row`, `col` of sheet `sheet`, with a list's options
++    /// resolved: a literal list is split, and a range source (`=Sheet2!$A$1:$A$5`) is read from the
++    /// cells it names, in the order they appear.
++    pub(crate) fn validation_at(&self, sheet: u32, row: u32, col: u32) -> Result<Option<CellValidation>, MobileError> {
++        let wb = self.wb();
++        let sh = self.sheet_in(&wb, sheet)?;
++        let at = CellRef::new(row, col);
++        let Some(v) = sh.validations.iter().find(|v| v.ranges.iter().any(|r| r.contains(at))) else { return Ok(None) };
++        let options = if v.kind == ValidationKind::List { list_options(&wb, sheet, v) } else { Vec::new() };
++        Ok(Some(CellValidation {
++            kind: match v.kind {
++                ValidationKind::List => "list",
++                ValidationKind::Whole => "whole",
++                ValidationKind::Decimal => "decimal",
++                ValidationKind::Date => "date",
++                ValidationKind::Time => "time",
++                ValidationKind::TextLength => "textLength",
++                ValidationKind::Custom => "custom",
++                ValidationKind::Any => "any",
++            }
++            .to_string(),
++            options,
++            allow_blank: v.allow_blank,
++            dropdown: v.in_cell_dropdown,
++            input_title: v.input_title.clone(),
++            input_message: v.input_message.clone(),
++            show_input: v.show_input,
++            error_title: v.error_title.clone(),
++            error_message: v.error_message.clone(),
++            error_style: match v.error_style {
++                ErrorStyle::Warning => "warning",
++                ErrorStyle::Information => "information",
++                ErrorStyle::Stop => "stop",
++            }
++            .to_string(),
++            show_error: v.show_error,
++            formula: v.f1.clone(),
++        }))
++    }
++
 +    /// Filter column `col` by a colour, as Excel's "Filter by Color" does: the rows whose cell fill
 +    /// (or, with `font`, whose text) is `rgb` stay and the rest are hidden. The criterion is written
 +    /// into the workbook's AutoFilter, so the file keeps the filter as a filter, not as rows hidden
@@ -1578,3 +2027,51 @@ index a676c95..b80eb09 100644
      /// What a selection holds, for the line under the formula bar: how many cells have something
      /// in them, how many of those are numbers, and the numbers' sum, smallest and largest. Only the
      /// part of `area` the sheet uses is read (a whole column is its used rows), two million cells at most.
+diff --git a/engine/mobile/src/tests.rs b/engine/mobile/src/tests.rs
+index 441f142..df9e373 100644
+--- a/engine/mobile/src/tests.rs
++++ b/engine/mobile/src/tests.rs
+@@ -643,6 +643,43 @@ fn resized_sheet_headers_survive_save_and_reopen() {
+     assert_eq!(axes.row_heights[0], original.row_heights[0]);
+ }
+ 
++#[test]
++fn a_list_validation_offers_its_options_and_survives_a_save() {
++    use gridcraft_engine::model::{ErrorStyle, Validation, ValidationKind};
++    let dir = scratch();
++    let path = dir.join("pick.xlsx");
++    let (mut wb, _) = gridcraft_engine::io::open_bytes("t.csv", b"Pick,Other\nA,x\nB,y\nA,z\n").unwrap();
++    {
++        let sheet = std::sync::Arc::make_mut(wb.sheets.get_mut(0).unwrap());
++        let mut v = Validation::default();
++        v.ranges = vec![gridcraft_engine::core::RangeRef::parse("B2:B4").unwrap()];
++        v.kind = ValidationKind::List;
++        v.f1 = "\"A,B,C\"".into();
++        v.allow_blank = true;
++        v.error_style = ErrorStyle::Stop;
++        v.error_message = "Pick one of A, B or C.".into();
++        v.show_error = true;
++        sheet.validations.push(v);
++    }
++    std::fs::write(&path, gridcraft_engine::io::save_bytes(&wb, "pick.xlsx").unwrap()).unwrap();
++    let session = MobileSession::new();
++    let p = path.to_string_lossy().into_owned();
++    let id = session.open(p.clone(), None).unwrap().id;
++    let v = session.cell_validation(id, 0, 1, 1).unwrap().expect("a list validation on B2");
++    assert_eq!(v.kind, "list");
++    assert_eq!(v.options, vec!["A".to_string(), "B".to_string(), "C".to_string()]);
++    assert!(v.dropdown && v.allow_blank);
++    assert_eq!(v.error_style, "stop");
++    assert_eq!(v.error_message, "Pick one of A, B or C.");
++    assert!(session.cell_validation(id, 0, 1, 0).unwrap().is_none(), "column A has none");
++    session.save_office(id, p.clone()).unwrap();
++    let reopened = MobileSession::new();
++    let id = reopened.open(p, None).unwrap().id;
++    let v = reopened.cell_validation(id, 0, 2, 1).unwrap().expect("the validation is still there after a save");
++    assert_eq!(v.options.len(), 3);
++    assert_eq!(v.error_style, "stop");
++}
++
+ #[test]
+ fn develops_a_photo_and_saves_it() {
+     let (w, h) = (64usize, 48usize);
