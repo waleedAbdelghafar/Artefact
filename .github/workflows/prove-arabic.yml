@@ -1,0 +1,71 @@
+# Proves, in the runner, that an Arabic paragraph set in a stripped subset becomes editable once
+# the app imports the full face and names it: builds the fixture from the bundled Cairo Bold,
+# runs the engine's own test over it, and keeps the renders.
+#
+# Run it by hand: Actions -> "Prove Arabic editing" -> Run workflow.
+name: Prove Arabic editing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  proof:
+    name: Arabic edit proof
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      # The fixture is a PowerPoint-shaped file: a subset of the bundled Cairo Bold with its
+      # shaping tables stripped, the family name anonymised to "10", Identity-H, Arabic text.
+      - name: Build the Arabic fixture
+        run: |
+          python -m pip install --quiet fonttools
+          mkdir -p target/proof
+          python engine/crates/engine/tests/data/arabic_subset_fixture.py \
+            android/app/src/main/assets/fonts/Cairo-Bold.ttf target/proof/arabic-subset.pdf
+
+      - name: Install Rust
+        working-directory: engine
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: proof-arabic
+          workspaces: engine -> target
+
+      - name: The subset refuses, the imported full face edits
+        working-directory: engine
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/engine/fonts-craft
+          ARABIC_SUBSET_PDF: ${{ github.workspace }}/target/proof/arabic-subset.pdf
+          PROOF_DIR: ${{ github.workspace }}/target/proof
+        run: cargo test -p pdfcraft-engine --test it arabic_subset_proof -- --nocapture
+
+      - name: Turn the renders into PNGs
+        run: |
+          for f in target/proof/before.ppm target/proof/after.ppm; do
+            [ -f "$f" ] || continue
+            if command -v magick >/dev/null; then magick "$f" "${f%.ppm}.png"; else convert "$f" "${f%.ppm}.png"; fi
+          done
+          ls -l target/proof
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arabic-edit-proof
+          path: |
+            target/proof/before.png
+            target/proof/after.png
+            target/proof/edited.pdf
+          if-no-files-found: error
+          retention-days: 30
