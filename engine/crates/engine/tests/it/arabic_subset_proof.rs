@@ -114,10 +114,10 @@ fn arabic_subset_proof() {
 
     // 4) Saved, reopened, still editable and still the same text.
     let saved = s.save_bytes(id).expect("save");
-    std::fs::write(dir.join("edited.pdf"), &saved).expect("write the edited pdf");
-    render(Arc::new(saved.clone()), &dir.join("after.ppm"));
+    std::fs::write(dir.join("edited.pdf"), &saved[..]).expect("write the edited pdf");
+    render(saved.clone(), &dir.join("after.ppm"));
 
-    let re = s.open("edited.pdf", None, Arc::new(saved), None).expect("reopen");
+    let re = s.open("edited.pdf", None, saved.clone(), None).expect("reopen");
     let again = s.get(re).unwrap().text_blocks(0)[0].editor_text.clone();
     println!("after save and reopen: {again}");
     assert_eq!(again, AFTER, "the text survived the save");
