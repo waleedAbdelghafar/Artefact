@@ -119,10 +119,10 @@ index 0000000..e327e26
 +}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
 new file mode 100644
-index 0000000..498030e
+index 0000000..cdad41e
 --- /dev/null
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,224 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import androidx.compose.foundation.background
@@ -166,10 +166,15 @@ index 0000000..498030e
 + * rows, every value the column holds with its tick, the colours the column really uses, and the way
 + * to take the filter off.
 + *
-+ * A tick takes effect at once: the rows it leaves out are hidden in the sheet, as Excel hides them,
-+ * and shown again when it is ticked back. Typing in the search narrows the list as it is typed; the
++ * A tick is what the column keeps, and it takes effect at once: the rows whose value is not ticked
++ * are hidden in the sheet, and shown again when their value is ticked. Nothing ticked is no filter
++ * at all, and so is every value ticked. Typing in the search narrows the list as it is typed; the
 + * ticks it does not show are left as they are, and "select all" then means the values the search
 + * shows.
++ *
++ * A tick has to mean "keep": with the other reading — everything ticked until it is taken off —
++ * typing an order number into the search and tapping the one row it shows takes that order *out*
++ * of the table, which is the opposite of what the search was for.
 + */
 +@Composable
 +internal fun SheetFilterPanel(
@@ -196,20 +201,21 @@ index 0000000..498030e
 +    val all = values
 +    val wanted = query.trim()
 +    val matching = all?.filter { wanted.isEmpty() || it.text.contains(wanted, ignoreCase = true) }
-+    fun ticked(text: String) = kept == null || text in kept
++    fun ticked(text: String) = kept?.contains(text) == true
 +    val everyMatchTicked = matching != null && matching.isNotEmpty() && matching.all { ticked(it.text) }
 +
-+    // what the column keeps, after a tick or an untick; every value ticked is no filter at all
++    // what the column keeps, after a tick or an untick: nothing ticked, or every value ticked, is
++    // no filter on the column at all (an empty value list would mean "keep only the blanks")
 +    fun keep(next: Set<String>?) {
 +        val now = state.filter ?: return
-+        val every = if (next != null && all != null) all.all { it.text in next } else false
++        val every = next == null || next.isEmpty() || (all != null && all.all { it.text in next })
 +        onApply(now.keeping(col, if (every) null else next))
 +    }
 +    // the "select all" row: with a search it is the values the search shows that it ticks or unticks
 +    fun toggleAll() {
 +        val now = state.filter ?: return
 +        val list = matching ?: return
-+        val base = (now.kept(col) ?: all.orEmpty().map { it.text }.toSet()).toMutableSet()
++        val base = now.kept(col).orEmpty().toMutableSet()
 +        if (everyMatchTicked) list.forEach { base.remove(it.text) } else list.forEach { base.add(it.text) }
 +        keep(base)
 +    }
@@ -296,7 +302,7 @@ index 0000000..498030e
 +                            GlassMenuItem(name, if (isTicked) LucideIcons.Check else null) {
 +                                val now = state.filter
 +                                if (now != null) {
-+                                    val have = (now.kept(col) ?: all.orEmpty().map { it.text }.toSet()).toMutableSet()
++                                    val have = now.kept(col).orEmpty().toMutableSet()
 +                                    if (!have.add(v.text)) have.remove(v.text)
 +                                    keep(have)
 +                                }
