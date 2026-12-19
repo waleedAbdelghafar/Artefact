@@ -1,11 +1,15 @@
-# Builds an Artefact APK with the spreadsheet filter added, on GitHub's runners.
+# Builds an Artefact APK with the spreadsheet filter and the bundled Arabic/document faces, on
+# GitHub's runners.
 #
 # Run it by hand: Actions -> "Build the filtered APK" -> Run workflow.
 # It needs no secrets: the APK is signed with the debug key, which every runner makes for itself.
 #
-# The patch is written against the commit below, so that commit is checked out first: a fork whose
-# main branch has moved on since still builds the same thing. If the patch stops applying, the run
-# fails at the "Apply the filter patch" step and nothing else runs.
+# The filter lives in artefact-filter.patch and is applied to the branch as checked out (the patch
+# was written against 688ecdcf, and the files it touches are untouched since, so it still applies).
+# If it stops applying, the run fails at the "Apply the filter patch" step and nothing else runs.
+# The faces the engine embeds (Cairo, Arimo, Tinos, Carlito) are plain files in the tree, listed in
+# engine/fonts-craft/fonts/manifest.txt, and gradle passes that directory to cargo as
+# CRAFT_FONTS_DIR.
 name: Build the filtered APK
 
 on:
@@ -24,18 +28,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          # the whole history: the step below checks out the commit the patch was written against,
-          # which a one-commit clone would not hold if the branch has moved on
-          fetch-depth: 0
 
-      # The patch lives in the fork's own tree; it is put aside before the checkout below, which
-      # would otherwise take the file away with the commit it moves to.
+      # The patch lives in the fork's own tree; it is put aside so the apply below cannot lose it.
       - name: Apply the filter patch
         run: |
           cp artefact-filter.patch "$RUNNER_TEMP/artefact-filter.patch"
-          git checkout 688ecdcfa594b291d28ba2cfa7839f540a25bd19
           git apply --verbose "$RUNNER_TEMP/artefact-filter.patch"
+
+      # The engine embeds these through CRAFT_FONTS_DIR; a missing file is a build without Arabic.
+      - name: The bundled faces are in the tree
+        run: |
+          for f in Cairo-Regular Cairo-Bold Arimo-Regular Arimo-Bold Tinos-Regular Tinos-Bold Carlito-Regular Carlito-Bold; do
+            test -s "android/app/src/main/assets/fonts/$f.ttf" || { echo "::error::missing android/app/src/main/assets/fonts/$f.ttf"; exit 1; }
+          done
+          test -s engine/fonts-craft/fonts/manifest.txt || { echo "::error::missing the craft-fonts manifest"; exit 1; }
+          grep -q 'Arab' engine/fonts-craft/fonts/manifest.txt || { echo "::error::no Arabic face in the manifest"; exit 1; }
+          ls -l android/app/src/main/assets/fonts
 
       - uses: actions/setup-java@v6
         with:

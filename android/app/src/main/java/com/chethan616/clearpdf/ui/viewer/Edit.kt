@@ -237,10 +237,16 @@ private fun EditFormatBar(vm: AppViewModel, doc: OpenDocument, para: Paragraph) 
     Column(Modifier.fillMaxWidth()) {
         when (panel) {
             FormatPanel.Size -> SizePanel(para) { vm.styleParagraph(doc, para, mapOf("size" to it.toDouble())) }
-            FormatPanel.Font -> FontPanel(vm.editFont[para.page to para.number]) { f ->
-                vm.editFont[para.page to para.number] = f
-                vm.styleParagraph(doc, para, mapOf("font" to f, "bold" to para.bold, "italic" to para.italic))
-            }
+            FormatPanel.Font -> FontPanel(
+                current = vm.editFont[para.page to para.number],
+                family = vm.editFamily[para.page to para.number],
+                onFont = { f ->
+                    vm.editFamily.remove(para.page to para.number)
+                    vm.editFont[para.page to para.number] = f
+                    vm.styleParagraph(doc, para, mapOf("font" to f, "bold" to para.bold, "italic" to para.italic))
+                },
+                onFamily = { face -> vm.setParagraphFont(doc, para, face) },
+            )
             FormatPanel.Color -> ColorPanel(para.color) { vm.styleParagraph(doc, para, mapOf("color" to it)) }
             FormatPanel.Align -> AlignPanel(vm.editAlign[para.page to para.number] ?: "left") { a ->
                 vm.editAlign[para.page to para.number] = a
@@ -360,26 +366,51 @@ private fun SizePanel(para: Paragraph, onSize: (Float) -> Unit) {
     }
 }
 
-/** The faces the engine can set text in, each named in its own face; the paragraph's own comes first. */
+/**
+ * The faces the engine can set text in, then every family Artefact ships (Arabic's Cairo among
+ * them); the paragraph's own comes first and the family it is set in is ticked.
+ */
 @Composable
-private fun FontPanel(current: String?, onFont: (String) -> Unit) {
+private fun FontPanel(current: String?, family: String?, onFont: (String) -> Unit, onFamily: (EditorFont) -> Unit) {
     val c = pdfColors
     val faces = listOf(null to R.string.edit_font_original, "helvetica" to R.string.edit_font_sans, "times" to R.string.edit_font_serif, "courier" to R.string.edit_font_mono)
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp).barTopLine().padding(horizontal = 24.dp, vertical = 4.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).barTopLine().padding(horizontal = 24.dp, vertical = 4.dp)) {
         items(faces.size) { i ->
             val (key, name) = faces[i]
-            val chosen = key == current
-            Row(
-                Modifier.fillMaxWidth().height(42.dp).clickable(enabled = key != null) { if (key != null) onFont(key) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(name), color = if (key == null) c.textSecondary else c.label, fontSize = 17.sp, modifier = Modifier.weight(1f),
-                    fontFamily = when (key) { "times" -> FontFamily.Serif; "courier" -> FontFamily.Monospace; else -> FontFamily.SansSerif },
-                )
-                if (chosen) Icon(LucideIcons.Check, null, tint = c.textSecondary, modifier = Modifier.size(22.dp))
-            }
+            FontRow(
+                stringResource(name),
+                chosen = key == current,
+                enabled = key != null,
+                secondary = key == null,
+                family = when (key) { "times" -> FontFamily.Serif; "courier" -> FontFamily.Monospace; else -> FontFamily.SansSerif },
+            ) { if (key != null) onFont(key) }
         }
+        item {
+            Text(
+                stringResource(R.string.edit_font_app_faces), color = c.textSecondary, fontSize = 13.sp,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
+        items(EditorFonts.faces.size) { i ->
+            val face = EditorFonts.faces[i]
+            FontRow(face.family, chosen = face.family == family, enabled = true, secondary = false, family = FontFamily.SansSerif) { onFamily(face) }
+        }
+    }
+}
+
+/** One family in the font panel: its name, ticked when the paragraph is set in it. */
+@Composable
+private fun FontRow(label: String, chosen: Boolean, enabled: Boolean, secondary: Boolean, family: FontFamily, onClick: () -> Unit) {
+    val c = pdfColors
+    Row(
+        Modifier.fillMaxWidth().height(42.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label, color = if (secondary) c.textSecondary else c.label, fontSize = 17.sp, modifier = Modifier.weight(1f),
+            fontFamily = family,
+        )
+        if (chosen) Icon(LucideIcons.Check, null, tint = c.textSecondary, modifier = Modifier.size(22.dp))
     }
 }
 

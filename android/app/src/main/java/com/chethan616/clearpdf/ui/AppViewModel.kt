@@ -2213,6 +2213,56 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         runTool(doc, "text_edit", paraArgs(para) + style + (if (typed != null) mapOf("text" to typed) else emptyMap()))
     }
 
+    /** The family of the app's own that a paragraph is set in, by page and paragraph. */
+    val editFamily = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, String>()
+
+    /** The PDF font resource each of the app's faces was registered as, by page and family. */
+    private val registeredFaces = HashMap<Pair<Int, String>, String>()
+
+    /**
+     * Set [para] in one of the families Artefact ships. The face is loaded into the page first (the
+     * full face, which is what Arabic needs to be shaped), then the paragraph is set in it: its
+     * text, size, colour and place stay as they were, only the family changes.
+     */
+    fun setParagraphFont(doc: OpenDocument, para: com.chethan616.clearpdf.ui.viewer.Paragraph, face: com.chethan616.clearpdf.ui.viewer.EditorFont) {
+        val key = para.page to face.family
+        registeredFaces[key]?.let { resource ->
+            editFamily[para.page to para.number] = face.family
+            styleParagraph(doc, para, mapOf("font_resource" to resource))
+            return
+        }
+        val eng = engine ?: return
+        val asset = face.asset(para.bold)
+        viewModelScope.launch {
+            busy = text(R.string.edit_font_loading, face.family)
+            try {
+                val file = withContext(Dispatchers.IO) { editorFont(asset) }
+                val out = eng.tool("text_font_import", mapOf("doc" to doc.id, "page" to para.page + 1, "path" to file.absolutePath))
+                val resource = out.optString("resource").takeIf { it.isNotEmpty() }
+                if (resource == null) {
+                    tell(text(R.string.edit_font_unusable, face.family))
+                    return@launch
+                }
+                registeredFaces[key] = resource
+                editFamily[para.page to para.number] = face.family
+                styleParagraph(doc, para, mapOf("font_resource" to resource))
+            } catch (e: Exception) {
+                tell(e.userMessage)
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** [asset] copied out of the APK, once, where the engine can read it as a file. */
+    private fun editorFont(asset: String): File {
+        val out = File(getApplication<Application>().cacheDir, "font-" + asset.substringAfterLast('/'))
+        if (!out.exists() || out.length() == 0L) {
+            getApplication<Application>().assets.open(asset).use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
+        return out
+    }
+
     /** The part of the paragraph being typed in that is selected (null: none, or a bare caret). */
     var editRange by mutableStateOf<androidx.compose.ui.text.TextRange?>(null)
 
