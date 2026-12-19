@@ -1308,10 +1308,10 @@ index 43abb6e..15fe794 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..bebfd37
+index 0000000..282261a
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,436 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1694,6 +1694,9 @@ index 0000000..bebfd37
 +            setOf(2, 3, 4, 5),
 +            session.hidden,
 +        )
++        // the sheet as the app shows it once the filter lands: the hidden rows are gone
++        runBlocking { grid.loadLayout() }
++        ui.waitForIdle()
 +        shoot(activity, "09-search-and-tick.png")
 +    }
 +
