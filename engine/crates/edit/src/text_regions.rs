@@ -382,25 +382,12 @@ fn shape_source(
             .filter_map(|(_, f)| doc.dict(f))
             .filter(|f| pdfcraft_fonts::embedding::face_key(&Metrics::from_dict(doc, f).base_font) == pdfcraft_fonts::embedding::face_key(&family)),
     );
-    let debug = std::env::var_os("PDFCRAFT_SHAPE_DEBUG").is_some();
     for font in candidates {
-        let face = pdfcraft_fonts::pdf::embedded_sfnt(doc, &font);
-        if debug {
-            eprintln!(
-                "shape_source: asked for {name}, family {family:?}, candidate {:?}, program {:?}",
-                Metrics::from_dict(doc, &font).base_font,
-                face.as_ref().map(Vec::len)
-            );
-        }
-        if let Some(bytes) = face {
-            let covers = pdfcraft_fonts::embedding::covers(&bytes, text);
-            let shaped = pdfcraft_fonts::source_shaping::shape_with_direction(&bytes, text, direction);
-            if debug {
-                eprintln!("shape_source: covers={covers}, shape={:?}", shaped.as_ref().err());
-            }
-            if covers && let Ok(shaped) = shaped {
-                return Ok(Some((bytes, shaped, family)));
-            }
+        if let Some(bytes) = pdfcraft_fonts::pdf::embedded_sfnt(doc, &font)
+            && pdfcraft_fonts::embedding::covers(&bytes, text)
+            && let Ok(shaped) = pdfcraft_fonts::source_shaping::shape_with_direction(&bytes, text, direction)
+        {
+            return Ok(Some((bytes, shaped, family)));
         }
     }
     Err(EditError::Invalid("complex text needs the complete source TrueType/OpenType face; load that font before editing".into()))
