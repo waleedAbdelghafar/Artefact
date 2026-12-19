@@ -119,10 +119,10 @@ index 0000000..e327e26
 +}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
 new file mode 100644
-index 0000000..f0a1c5c
+index 0000000..498030e
 --- /dev/null
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,218 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import androidx.compose.foundation.background
@@ -251,6 +251,24 @@ index 0000000..f0a1c5c
 +                        onDismiss()
 +                    },
 +                )
++            },
++        ) { item -> item.onClick() }
++
++        // the colours the column really uses, before the values: a column can hold hundreds of
++        // values and scroll, but only a handful of colours
++        if (colours.isNotEmpty()) {
++            MenuSectionLabel(stringResource(R.string.sheet_filter_colours))
++            for (c in colours) {
++                ColourRow(
++                    colour = c,
++                    chosen = chosen != null && chosen.rgb == c.rgb && chosen.font == c.font,
++                    onClick = { onColour(col, c); onDismiss() },
++                )
++            }
++        }
++
++        MenuRows(
++            buildList {
 +                add(
 +                    GlassMenuItem(
 +                        if (wanted.isEmpty()) stringResource(R.string.sheet_filter_select_all)
@@ -289,17 +307,6 @@ index 0000000..f0a1c5c
 +            },
 +        ) { item -> item.onClick() }
 +
-+        // the colours the column really uses: only the ones in it, each with how many rows show it
-+        if (colours.isNotEmpty()) {
-+            MenuSectionLabel(stringResource(R.string.sheet_filter_colours))
-+            for (c in colours) {
-+                ColourRow(
-+                    colour = c,
-+                    chosen = chosen != null && chosen.rgb == c.rgb && chosen.font == c.font,
-+                    onClick = { onColour(col, c); onDismiss() },
-+                )
-+            }
-+        }
 +        MenuRows(
 +            listOf(
 +                GlassMenuItem(stringResource(R.string.sheet_filter_clear), LucideIcons.X) {
