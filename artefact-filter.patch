@@ -1068,7 +1068,7 @@ index 43abb6e..24fd902 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..27d94f0
+index 0000000..a7d7308
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 @@ -0,0 +1,270 @@
@@ -1118,7 +1118,7 @@ index 0000000..27d94f0
 + */
 +@RunWith(RobolectricTestRunner::class)
 +@GraphicsMode(GraphicsMode.Mode.NATIVE)
-+@Config(sdk = [35], qualifiers = "w400dp-h700dp-mdpi", application = android.app.Application::class)
++@Config(sdk = [35], qualifiers = "w400dp-h900dp-mdpi", application = android.app.Application::class)
 +class FilterScreensTest {
 +    @get:Rule val ui = createEmptyComposeRule()
 +
