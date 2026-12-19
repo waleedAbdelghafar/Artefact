@@ -48,14 +48,14 @@ object EditorFonts {
             key.contains("sourceserif") -> "Source Serif 4"
             key.contains("jetbrains") -> "JetBrains Mono"
             key.contains("dancingscript") -> "Dancing Script"
-            hasArabic(text) -> "Cairo"
+            hasArabicScript(text) -> "Cairo"
             else -> return null
         }
         return faces.firstOrNull { it.family == family }
     }
 
     /** Whether [text] is written in Arabic letters, which only Cairo can shape here. */
-    private fun hasArabic(text: String): Boolean = text.any { c ->
+    fun hasArabicScript(text: String): Boolean = text.any { c ->
         val v = c.code
         v in 0x0600..0x06FF || v in 0x0750..0x077F || v in 0x08A0..0x08FF || v in 0xFB50..0xFDFF || v in 0xFE70..0xFEFF
     }
