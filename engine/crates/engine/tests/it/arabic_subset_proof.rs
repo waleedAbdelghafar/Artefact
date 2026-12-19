@@ -116,6 +116,9 @@ fn arabic_subset_proof() {
         .expect("the imported face is a page font")
         .resource;
     println!("imported as {resource}");
+    for f in s.get(id).unwrap().text_editor_fonts(0) {
+        println!("  editor font {:?}: face {:?}, {} bytes", f.resource, f.face, f.bytes.len());
+    }
 
     // 3) The app's edit: the same paragraph, that face named, new text.
     let style = BlockStyle { resource: Some(resource.clone()), ..Default::default() };
