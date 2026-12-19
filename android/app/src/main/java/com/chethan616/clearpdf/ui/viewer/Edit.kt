@@ -254,10 +254,18 @@ private fun EditFormatBar(vm: AppViewModel, doc: OpenDocument, para: Paragraph) 
                 )
             }
             FormatPanel.Color -> ColorPanel(para.color) { vm.styleParagraph(doc, para, mapOf("color" to it)) }
-            FormatPanel.Align -> AlignPanel(vm.editAlign[para.page to para.number] ?: "left") { a ->
-                vm.editAlign[para.page to para.number] = a
-                vm.styleParagraph(doc, para, mapOf("align" to a))
-            }
+            FormatPanel.Align -> AlignPanel(
+                vm.editAlign[para.page to para.number] ?: "left",
+                vm.editDirection[para.page to para.number],
+                { a ->
+                    vm.editAlign[para.page to para.number] = a
+                    vm.styleParagraph(doc, para, mapOf("align" to a))
+                },
+                { d ->
+                    vm.editDirection[para.page to para.number] = d
+                    vm.styleParagraph(doc, para, mapOf("direction" to d))
+                },
+            )
             FormatPanel.List -> ListPanel(ListStyle.of(vm.editDraft?.takeIf { vm.editing != null } ?: para.text)) { vm.listParagraph(doc, para, it) }
             FormatPanel.None -> Unit
         }
@@ -459,7 +467,7 @@ private fun ListPanel(current: ListStyle, onPick: (ListStyle) -> Unit) {
 }
 
 @Composable
-private fun AlignPanel(current: String, onAlign: (String) -> Unit) {
+private fun AlignPanel(current: String, direction: String?, onAlign: (String) -> Unit, onDirection: (String) -> Unit) {
     val c = pdfColors
     Row(Modifier.fillMaxWidth().barTopLine().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
         for (a in listOf("left", "right", "center", "justify")) {
@@ -468,6 +476,22 @@ private fun AlignPanel(current: String, onAlign: (String) -> Unit) {
                 Modifier.size(40.dp).clickable { onAlign(a) }.semantics { contentDescription = description },
                 contentAlignment = Alignment.Center,
             ) { Icon(alignIcon(a), null, tint = if (a == current) c.toolAccent else c.icon, modifier = Modifier.size(24.dp)) }
+        }
+        // Which way the paragraph reads. Arabic and Hebrew paragraphs are usually right to left
+        // already; this is for the ones a producer left ambiguous, or mixed rows.
+        for (d in listOf("ltr", "rtl")) {
+            val description = stringResource(if (d == "rtl") R.string.edit_direction_rtl else R.string.edit_direction_ltr)
+            Box(
+                Modifier.size(40.dp).clickable { onDirection(d) }.semantics { contentDescription = description },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (d == "rtl") "RTL" else "LTR",
+                    color = if (d == direction) c.toolAccent else c.icon,
+                    fontSize = 13.sp,
+                    fontWeight = if (d == direction) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
         }
     }
 }

@@ -2179,6 +2179,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Formatting the engine doesn't report back, kept per paragraph (page to number) while editing. */
     val editFont = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, String>()
     val editAlign = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, String>()
+
+    /** The direction a paragraph was set to read in ("ltr" or "rtl"), by page and paragraph. */
+    val editDirection = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, String>()
     val editUnderline = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, Boolean>()
 
     /** Typing in a paragraph: whether it opened with everything selected, and the text so far. */

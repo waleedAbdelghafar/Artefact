@@ -6,4 +6,6 @@
     <string name="licences_role_arabic_font">الخط العربي</string>
     <string name="edit_font_unusable">تعذّر تحميل %1$s على هذه الصفحة</string>
     <string name="edit_font_detected">مكتشف من الملف</string>
+    <string name="edit_direction_ltr">اتجاه النص من اليسار إلى اليمين</string>
+    <string name="edit_direction_rtl">اتجاه النص من اليمين إلى اليسار</string>
 </resources>

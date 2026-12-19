@@ -150,4 +150,59 @@ fn arabic_subset_proof() {
     let last = s.get(re).unwrap().text_blocks(0);
     assert!(last.iter().any(|b| b.editor_text == EXTRA), "the second edit landed");
     println!("second edit on the saved file, with a mark and digits: ok");
+
+    // 6) Justified: the same paragraph re-set to a narrow width with align justify. Every row but
+    // the last has to fill that width; the last one stays short, as a justified paragraph does.
+    let long = "سَلَامٌ عَلَيْكُم وَرَحْمَةُ اللهِ وَبَرَكَاتُهُ";
+    let justify = BlockStyle {
+        resource: Some(resource.clone()),
+        align: Some(pdfcraft_engine::TextAlign::Justify),
+        width: Some(150.0),
+        ..Default::default()
+    };
+    let now = s.get(re).unwrap().text_blocks(0);
+    let target = now.iter().position(|b| b.editor_text == EXTRA).expect("the paragraph to justify");
+    s.apply(re, Edit::EditTextBlock { page: 0, block: target, text: long.into(), style: justify.clone() }).expect("justify the paragraph");
+    let rows = s.get(re).unwrap().text_lines(0);
+    assert!(rows.len() >= 2, "the justified paragraph wraps into rows: {} row(s)", rows.len());
+    let filled: Vec<f64> = rows.iter().take(rows.len() - 1).map(|l| l.rect[2] - l.rect[0]).collect();
+    let last_row = rows.last().map(|l| l.rect[2] - l.rect[0]).unwrap_or(0.0);
+    println!("justified: {} row(s), filled widths {:?}, last {last_row:.1}", rows.len(), filled);
+    assert!(filled.iter().all(|w| (w - 150.0).abs() < 4.0), "every row but the last fills the width: {filled:?}");
+    assert!(last_row < 150.0 - 4.0, "the last row is not stretched: {last_row}");
+    let saved_justified = s.save_bytes(re).expect("save the justified document");
+    std::fs::write(dir.join("justified.pdf"), &saved_justified[..]).expect("write the justified pdf");
+    render(saved_justified.clone(), &dir.join("justified.ppm"));
+    let jr = s.open("justified.pdf", None, saved_justified, None).expect("reopen the justified document");
+    let kept_rows = s.get(jr).unwrap().text_lines(0);
+    assert!(
+        kept_rows.iter().take(kept_rows.len().saturating_sub(1)).all(|l| (l.rect[2] - l.rect[0] - 150.0).abs() < 4.0),
+        "the justification survives a save and reopen"
+    );
+    println!("justified rows still fill the width after save and reopen: ok");
+
+    // 7) Direction: the same paragraph forced right to left and then left to right. The rows are
+    // placed differently, which is what the toggle is for, and the text survives either way.
+    let mixed = "سَلَام 123";
+    let mut rtl = justify.clone();
+    rtl.align = Some(pdfcraft_engine::TextAlign::Right);
+    rtl.direction = Some(true);
+    let block_now = s.get(jr).unwrap().text_blocks(0);
+    let mixed_at = block_now.first().map(|_| 0).unwrap_or(0);
+    s.apply(jr, Edit::EditTextBlock { page: 0, block: mixed_at, text: mixed.into(), style: rtl.clone() }).expect("right-to-left");
+    let rtl_pixels = s.get(jr).unwrap().display.clone();
+    let mut ltr = rtl.clone();
+    ltr.direction = Some(false);
+    s.apply(jr, Edit::EditTextBlock { page: 0, block: mixed_at, text: mixed.into(), style: ltr }).expect("left-to-right");
+    let ltr_pixels = s.get(jr).unwrap().display.clone();
+    assert_ne!(rtl_pixels, ltr_pixels, "forcing the direction changes where the row is drawn");
+    let saved_dir = s.save_bytes(jr).expect("save the directed document");
+    std::fs::write(dir.join("directed.pdf"), &saved_dir[..]).expect("write the directed pdf");
+    render(saved_dir.clone(), &dir.join("directed.ppm"));
+    let dr = s.open("directed.pdf", None, saved_dir, None).expect("reopen the directed document");
+    assert!(
+        s.get(dr).unwrap().text_blocks(0).iter().any(|b| b.editor_text == mixed),
+        "the directed paragraph reads back after a save and reopen"
+    );
+    println!("direction forced both ways, saved, reopened: ok");
 }
