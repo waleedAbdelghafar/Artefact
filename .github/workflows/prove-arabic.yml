@@ -54,7 +54,7 @@ jobs:
           # the engine's own acceptance test for this path, on a synthetic document: if it passes
           # here, the difference is the fixture's Type0 subset source, not the import itself
           cargo test -p pdfcraft-engine --test it document_fonts -- --nocapture || true
-          cargo test -p pdfcraft-engine --test it arabic_subset_proof -- --nocapture
+          PDFCRAFT_SHAPE_DEBUG=1 cargo test -p pdfcraft-engine --test it arabic_subset_proof -- --nocapture
 
       - name: Turn the renders into PNGs
         run: |

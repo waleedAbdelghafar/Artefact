@@ -381,12 +381,25 @@ fn shape_source(
             .filter_map(|(_, f)| doc.dict(f))
             .filter(|f| pdfcraft_fonts::embedding::face_key(&Metrics::from_dict(doc, f).base_font) == pdfcraft_fonts::embedding::face_key(&family)),
     );
+    let debug = std::env::var_os("PDFCRAFT_SHAPE_DEBUG").is_some();
     for font in candidates {
-        if let Some(bytes) = pdfcraft_fonts::pdf::embedded_sfnt(doc, &font)
-            && pdfcraft_fonts::embedding::covers(&bytes, text)
-            && let Ok(shaped) = pdfcraft_fonts::source_shaping::shape(&bytes, text)
-        {
-            return Ok(Some((bytes, shaped, family)));
+        let face = pdfcraft_fonts::pdf::embedded_sfnt(doc, &font);
+        if debug {
+            eprintln!(
+                "shape_source: asked for {name}, family {family:?}, candidate {:?}, program {:?}",
+                Metrics::from_dict(doc, &font).base_font,
+                face.as_ref().map(Vec::len)
+            );
+        }
+        if let Some(bytes) = face {
+            let covers = pdfcraft_fonts::embedding::covers(&bytes, text);
+            let shaped = pdfcraft_fonts::source_shaping::shape(&bytes, text);
+            if debug {
+                eprintln!("shape_source: covers={covers}, shape={:?}", shaped.as_ref().err());
+            }
+            if covers && let Ok(shaped) = shaped {
+                return Ok(Some((bytes, shaped, family)));
+            }
         }
     }
     Err(EditError::Invalid("complex text needs the complete source TrueType/OpenType face; load that font before editing".into()))
@@ -749,6 +762,9 @@ pub(super) fn rewrite_styled_block(
             let name = if let Some(resource) = overrides.get(&index).and_then(|r| r.resource.as_ref()).or(style.resource.as_ref()) {
                 if !metrics.get(resource).is_some_and(|m| source_encodes(m, &s)) {
                     return Err(EditError::Invalid(format!("the selected font resource {resource} cannot show U+{:04X}", u32::from(ch))));
+                }
+                if std::env::var_os("PDFCRAFT_SHAPE_DEBUG").is_some() {
+                    eprintln!("char {:?} -> resource {resource}", ch);
                 }
                 resource.clone()
             } else if metrics.get(&source.font).is_some_and(|m| source_encodes(m, &s)) {
