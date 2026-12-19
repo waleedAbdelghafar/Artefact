@@ -58,7 +58,7 @@ jobs:
 
       - name: Turn the renders into PNGs
         run: |
-          for f in target/proof/before.ppm target/proof/after.ppm; do
+          for f in target/proof/*.ppm; do
             [ -f "$f" ] || continue
             python3 engine/crates/engine/tests/data/ppm2png.py "$f" "${f%.ppm}.png"
           done
@@ -68,8 +68,7 @@ jobs:
         with:
           name: arabic-edit-proof
           path: |
-            target/proof/before.png
-            target/proof/after.png
-            target/proof/edited.pdf
+            target/proof/*.png
+            target/proof/*.pdf
           if-no-files-found: error
           retention-days: 30
