@@ -15,10 +15,10 @@ index 2487845..6145e1c 100644
      val AudioLines: ImageVector get() = Icons.Rounded.GraphicEq
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt
 new file mode 100644
-index 0000000..4fad416
+index 0000000..e327e26
 --- /dev/null
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,98 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +/**
@@ -27,9 +27,21 @@ index 0000000..4fad416
 +internal class FilterValue(val text: String, val count: Int)
 +
 +/**
++ * What a cell of a column shows, as a filter reads it: the text it lists, the fill behind it and the
++ * colour of its ink.
++ */
++internal class FilterCell(val text: String, val fill: UInt?, val ink: UInt)
++
++/**
++ * A colour a column really uses, and how many of its rows show it: the cell's fill, or the colour of
++ * its text ([font]).
++ */
++internal class FilterColour(val rgb: UInt, val font: Boolean, val count: Int)
++
++/**
 + * A filter over a sheet's table, as Excel keeps one in the file: the range it covers, whose first
-+ * row holds the titles, and the values each of its columns keeps. The rows it leaves out are hidden,
-+ * never removed, so clearing it shows them again.
++ * row holds the titles, the values each of its columns keeps, and the colour a column may keep
++ * instead. The rows it leaves out are hidden, never removed, so clearing it shows them again.
 + */
 +internal class SheetFilter(
 +    val headerRow: Int,
@@ -39,19 +51,28 @@ index 0000000..4fad416
 +    val lastCol: Int,
 +    /** The values each column keeps. A column that is absent keeps all of them. */
 +    val keep: Map<Int, Set<String>> = emptyMap(),
++    /** The colour each column keeps, where a column is filtered by colour rather than by values. */
++    val colour: Map<Int, FilterColour> = emptyMap(),
 +) {
 +    /** Whether the filter leaves anything out. */
-+    val active: Boolean get() = keep.isNotEmpty()
++    val active: Boolean get() = keep.isNotEmpty() || colour.isNotEmpty()
 +
 +    /** Whether [col] keeps every one of its values. */
-+    fun keepsAll(col: Int): Boolean = keep[col] == null
++    fun keepsAll(col: Int): Boolean = keep[col] == null && colour[col] == null
 +
 +    /** The values [col] keeps, or null for all of them. */
 +    fun kept(col: Int): Set<String>? = keep[col]
 +
-+    /** The same filter with [col] keeping [values] (null: all of them). */
++    /** The colour [col] keeps, or null when it keeps values instead. */
++    fun colourOf(col: Int): FilterColour? = colour[col]
++
++    /** The same filter with [col] keeping [values] (null: all of them); a colour on it goes. */
 +    fun keeping(col: Int, values: Set<String>?): SheetFilter =
-+        SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol, if (values == null) keep - col else keep + (col to values))
++        SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol, if (values == null) keep - col else keep + (col to values), colour - col)
++
++    /** The same filter with [col] keeping [c]'s colour; the values it kept go. */
++    fun byColour(col: Int, c: FilterColour): SheetFilter =
++        SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol, keep - col, colour + (col to c))
 +
 +    /** The same filter keeping everything: the sheet's own rows, shown again. */
 +    fun cleared(): SheetFilter = SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol)
@@ -98,15 +119,21 @@ index 0000000..4fad416
 +}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
 new file mode 100644
-index 0000000..e70a210
+index 0000000..d0a38d3
 --- /dev/null
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,211 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.layout.Box
 +import androidx.compose.foundation.layout.Row
 +import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
 +import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.material3.Text
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.LaunchedEffect
@@ -114,24 +141,35 @@ index 0000000..e70a210
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
 +import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.platform.testTag
 +import androidx.compose.ui.res.stringResource
 +import androidx.compose.ui.text.style.TextOverflow
 +import androidx.compose.ui.unit.dp
 +import com.chethan616.clearpdf.R
 +import com.chethan616.clearpdf.ui.LucideIcons
++import com.chethan616.clearpdf.ui.glass.GlassIcon
 +import com.chethan616.clearpdf.ui.glass.GlassMenuItem
 +import com.chethan616.clearpdf.ui.glass.GlassMenuLayout
++import com.chethan616.clearpdf.ui.glass.GlassTextField
 +import com.chethan616.clearpdf.ui.glass.LocalGlassInk
 +import com.chethan616.clearpdf.ui.glass.MenuRows
++import com.chethan616.clearpdf.ui.glass.MenuSectionLabel
++import com.chethan616.clearpdf.ui.glass.pressable
 +import com.chethan616.clearpdf.ui.theme.ClearType
 +
 +/**
-+ * A column's filter, as a spreadsheet shows it: the two ways to order the rows, every value the
-+ * column holds with its tick, and the way to take the filter off. A tick takes effect at once: the
-+ * rows it leaves out are hidden in the sheet, as Excel hides them, and shown again when it is
-+ * ticked back.
++ * A column's filter, as a spreadsheet shows it: a search over the values, the two ways to order the
++ * rows, every value the column holds with its tick, the colours the column really uses, and the way
++ * to take the filter off.
++ *
++ * A tick takes effect at once: the rows it leaves out are hidden in the sheet, as Excel hides them,
++ * and shown again when it is ticked back. Typing in the search narrows the list as it is typed; the
++ * ticks it does not show are left as they are, and "select all" then means the values the search
++ * shows.
 + */
 +@Composable
 +internal fun SheetFilterPanel(
@@ -140,31 +178,65 @@ index 0000000..e70a210
 +    anchor: Rect,
 +    onApply: (SheetFilter?) -> Unit,
 +    onSort: (Boolean) -> Unit,
++    onColour: (Int, FilterColour) -> Unit,
 +    onDismiss: () -> Unit,
 +) {
 +    val filter = state.filter ?: return
 +    var values by remember(col) { mutableStateOf<List<FilterValue>?>(null) }
++    var colours by remember(col) { mutableStateOf<List<FilterColour>>(emptyList()) }
++    var query by remember(col) { mutableStateOf("") }
 +    LaunchedEffect(col, filter.firstRow, filter.lastRow, state.current) {
 +        state.readColumn(col)
 +        values = distinctValues(filter.firstRow, filter.lastRow, col) { r, c -> state.columnText(c, r) }
++        colours = state.columnColours(col, filter.firstRow, filter.lastRow)
 +    }
 +    val ink = LocalGlassInk.current
 +    val kept = filter.kept(col)
-+    val allTicked = kept == null
++    val chosen = filter.colourOf(col)
++    val all = values
++    val wanted = query.trim()
++    val matching = all?.filter { wanted.isEmpty() || it.text.contains(wanted, ignoreCase = true) }
++    fun ticked(text: String) = kept == null || text in kept
++    val everyMatchTicked = matching != null && matching.isNotEmpty() && matching.all { ticked(it.text) }
++
 +    // what the column keeps, after a tick or an untick; every value ticked is no filter at all
 +    fun keep(next: Set<String>?) {
 +        val now = state.filter ?: return
-+        val list = values
-+        val every = if (next != null && list != null) list.all { it.text in next } else false
++        val every = if (next != null && all != null) all.all { it.text in next } else false
 +        onApply(now.keeping(col, if (every) null else next))
 +    }
-+    GlassMenuLayout(anchor, onDismiss, width = 272.dp, maxHeight = 520.dp) {
-+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-+            Text(
-+                stringResource(R.string.sheet_filter_of, columnName(col)),
-+                style = ClearType.Caption, color = ink.copy(alpha = 0.62f), maxLines = 1, overflow = TextOverflow.Ellipsis,
++    // the "select all" row: with a search it is the values the search shows that it ticks or unticks
++    fun toggleAll() {
++        val now = state.filter ?: return
++        val list = matching ?: return
++        val base = (now.kept(col) ?: all.orEmpty().map { it.text }.toSet()).toMutableSet()
++        if (everyMatchTicked) list.forEach { base.remove(it.text) } else list.forEach { base.add(it.text) }
++        keep(base)
++    }
++
++    GlassMenuLayout(anchor, onDismiss, width = 292.dp, maxHeight = 560.dp) {
++        // the search: typing narrows the list under it as it is typed
++        Row(
++            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            GlassIcon(LucideIcons.Search, null, Modifier.size(18.dp), tint = ink.copy(alpha = 0.5f))
++            GlassTextField(
++                query, { query = it }, stringResource(R.string.sheet_filter_search),
++                Modifier.weight(1f).padding(start = 8.dp).testTag("sheet_filter_search"),
 +            )
++            if (query.isNotEmpty()) {
++                Box(
++                    Modifier.size(30.dp).pressable({ query = "" }),
++                    contentAlignment = Alignment.Center,
++                ) { GlassIcon(LucideIcons.X, stringResource(R.string.sheet_filter_search_clear), Modifier.size(16.dp)) }
++            }
 +        }
++        Text(
++            stringResource(R.string.sheet_filter_of, columnName(col)),
++            style = ClearType.Caption, color = ink.copy(alpha = 0.62f), maxLines = 1, overflow = TextOverflow.Ellipsis,
++            modifier = Modifier.padding(horizontal = 16.dp),
++        )
 +        MenuRows(
 +            buildList {
 +                add(
@@ -181,41 +253,89 @@ index 0000000..e70a210
 +                )
 +                add(
 +                    GlassMenuItem(
-+                        stringResource(R.string.sheet_filter_select_all), if (allTicked) LucideIcons.Check else null,
++                        if (wanted.isEmpty()) stringResource(R.string.sheet_filter_select_all)
++                        else stringResource(R.string.sheet_filter_select_matching, wanted),
++                        if (everyMatchTicked) LucideIcons.Check else null,
 +                        section = stringResource(R.string.sheet_filter_values),
-+                    ) { keep(if (allTicked) emptySet() else null) },
++                    ) { toggleAll() },
 +                )
-+                val list = values
++                val list = matching
 +                if (list == null) {
 +                    add(GlassMenuItem(stringResource(R.string.sheet_filter_reading), null) {})
 +                } else if (list.isEmpty()) {
-+                    add(GlassMenuItem(stringResource(R.string.sheet_filter_no_values), null) {})
++                    add(
++                        GlassMenuItem(
++                            if (wanted.isEmpty()) stringResource(R.string.sheet_filter_no_values)
++                            else stringResource(R.string.sheet_filter_no_match, wanted),
++                            null,
++                        ) {},
++                    )
 +                } else {
 +                    for (v in list) {
-+                        val ticked = kept == null || v.text in kept
++                        val isTicked = ticked(v.text)
 +                        val name = if (v.text.isEmpty()) stringResource(R.string.sheet_filter_blanks) else v.text
-+                        add(GlassMenuItem(name, if (ticked) LucideIcons.Check else null) {
-+                            val now = state.filter
-+                            if (now != null) {
-+                                val have = (now.kept(col) ?: list.map { it.text }.toSet()).toMutableSet()
-+                                if (!have.add(v.text)) have.remove(v.text)
-+                                keep(have)
-+                            }
-+                        })
++                        add(
++                            GlassMenuItem(name, if (isTicked) LucideIcons.Check else null) {
++                                val now = state.filter
++                                if (now != null) {
++                                    val have = (now.kept(col) ?: all.orEmpty().map { it.text }.toSet()).toMutableSet()
++                                    if (!have.add(v.text)) have.remove(v.text)
++                                    keep(have)
++                                }
++                            },
++                        )
 +                    }
 +                }
-+                add(
-+                    GlassMenuItem(stringResource(R.string.sheet_filter_clear), LucideIcons.X) {
-+                        onApply(state.filter?.cleared())
-+                        onDismiss()
-+                    },
-+                )
 +            },
++        ) { item -> item.onClick() }
++
++        // the colours the column really uses: only the ones in it, each with how many rows show it
++        if (colours.isNotEmpty()) {
++            MenuSectionLabel(stringResource(R.string.sheet_filter_colours))
++            for (c in colours) {
++                ColourRow(
++                    colour = c,
++                    chosen = chosen != null && chosen.rgb == c.rgb && chosen.font == c.font,
++                    onClick = { onColour(col, c); onDismiss() },
++                )
++            }
++        }
++        MenuRows(
++            listOf(
++                GlassMenuItem(stringResource(R.string.sheet_filter_clear), LucideIcons.X) {
++                    onApply(state.filter?.cleared())
++                    onDismiss()
++                },
++            ),
 +        ) { item -> item.onClick() }
 +    }
 +}
++
++/** One colour a column uses: its swatch, what it colours, how many rows show it, and a tick when it is the filter. */
++@Composable
++private fun ColourRow(colour: FilterColour, chosen: Boolean, onClick: () -> Unit) {
++    val ink = LocalGlassInk.current
++    Row(
++        Modifier.fillMaxWidth().pressable(onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Box(
++            Modifier.size(18.dp)
++                .clip(RoundedCornerShape(5.dp))
++                .background(rgb(colour.rgb))
++                .border(1.dp, ink.copy(alpha = 0.18f), RoundedCornerShape(5.dp)),
++        )
++        Text(
++            stringResource(if (colour.font) R.string.sheet_filter_font_colour else R.string.sheet_filter_fill_colour),
++            style = ClearType.Body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
++            modifier = Modifier.weight(1f).padding(start = 12.dp),
++        )
++        Text("${colour.count}", style = ClearType.Caption, color = ink.copy(alpha = 0.55f))
++        if (chosen) GlassIcon(LucideIcons.Check, null, Modifier.size(18.dp).padding(start = 10.dp))
++    }
++}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
-index 6cfd197..5c5879f 100644
+index 6cfd197..4bd4713 100644
 --- a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 @@ -183,7 +183,7 @@ internal class SheetLayout(val info: SheetInfo, val colX: FloatArray, val rowY:
@@ -227,6 +347,15 @@ index 6cfd197..5c5879f 100644
      var n = c + 1
      val sb = StringBuilder()
      while (n > 0) {
+@@ -194,7 +194,7 @@ private fun columnName(c: Int): String {
+     return sb.toString()
+ }
+ 
+-private fun rgb(c: UInt): Color = Color(0xFF000000.toInt() or c.toInt())
++internal fun rgb(c: UInt): Color = Color(0xFF000000.toInt() or c.toInt())
+ 
+ /**
+  * A cell made ready to draw, once, when its block arrives: the area its fill and text take (its
 @@ -251,6 +251,15 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
      /** Bumped when the workbook changed: the layout and cells are fetched again. */
      var version by mutableIntStateOf(0)
@@ -237,8 +366,8 @@ index 6cfd197..5c5879f 100644
 +    internal var savedInFile by mutableStateOf(false)
 +    /** Whether the table is being filtered: the header arrows show, and the dock's filter reads on. */
 +    internal var filtering by mutableStateOf(false)
-+    /** What each column the filter read shows, by row: the values it lists. */
-+    private val columnTexts = HashMap<Int, Map<Int, String>>()
++    /** What each column the filter read shows, by row: its text and the two colours a filter can use. */
++    private val columnCells = HashMap<Int, Map<Int, FilterCell>>()
 +
      internal suspend fun loadSheets() {
          sheets = runCatching { eng.command { sheets(docId) } }.getOrDefault(emptyList())
@@ -266,7 +395,7 @@ index 6cfd197..5c5879f 100644
          // the cells were made ready against the old layout's merges: they are fetched again
          blocks.clear()
          texted.clear()
-+        columnTexts.clear()
++        columnCells.clear()
          layout = loaded
 +        // the table the filter arrows sit on: the header row and the rows under it
 +        if (filter == null && info.rows.toInt() > 1 && info.cols.toInt() > 0) {
@@ -275,7 +404,7 @@ index 6cfd197..5c5879f 100644
          pictures = runCatching {
              eng.command {
                  sheetPictures(docId, sheet.toUInt()).mapNotNull { p ->
-@@ -372,6 +392,157 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+@@ -372,6 +392,199 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
      fun changed() {
          version++
      }
@@ -307,20 +436,60 @@ index 6cfd197..5c5879f 100644
 +    }
 +
 +    /** What the cell at [row], [col] shows, as the filter read that column. */
-+    internal fun columnText(col: Int, row: Int): String = columnTexts[col]?.get(row).orEmpty()
++    internal fun columnText(col: Int, row: Int): String = columnCells[col]?.get(row)?.text.orEmpty()
 +
 +    /** Read every cell of [col] from the sheet itself, so the filter can list what it holds. */
-+    internal suspend fun readColumn(col: Int): Map<Int, String> {
-+        columnTexts[col]?.let { return it }
++    internal suspend fun readColumn(col: Int): Map<Int, FilterCell> {
++        columnCells[col]?.let { return it }
 +        val sheet = current
 +        val last = (sheets.getOrNull(sheet)?.rows?.toInt() ?: 0).coerceAtLeast(1)
 +        val cells = runCatching {
 +            eng.command { sheetCells(docId, sheet.toUInt(), 0u, last.toUInt(), col.toUInt(), 1u) }
 +        }.getOrDefault(emptyList())
-+        val map = HashMap<Int, String>(cells.size * 2)
-+        for (v in cells) if (v.col.toInt() == col) map[v.row.toInt()] = v.text
-+        columnTexts[col] = map
++        val map = HashMap<Int, FilterCell>(cells.size * 2)
++        for (v in cells) if (v.col.toInt() == col) map[v.row.toInt()] = FilterCell(v.text, v.fill, v.ink)
++        columnCells[col] = map
 +        return map
++    }
++
++    /**
++     * The colours [col] really uses between [firstRow] and [lastRow]: the fills, then the font
++     * colours that are not the column's usual ink (a column written in one colour offers none).
++     */
++    internal suspend fun columnColours(col: Int, firstRow: Int, lastRow: Int): List<FilterColour> {
++        val cells = readColumn(col)
++        val fills = LinkedHashMap<UInt, Int>()
++        val inks = LinkedHashMap<UInt, Int>()
++        for (r in firstRow..lastRow) {
++            val c = cells[r] ?: continue
++            c.fill?.let { fills[it] = (fills[it] ?: 0) + 1 }
++            inks[c.ink] = (inks[c.ink] ?: 0) + 1
++        }
++        val usualInk = inks.maxByOrNull { it.value }?.key
++        return fills.map { FilterColour(it.key, font = false, count = it.value) } +
++            inks.filterKeys { it != usualInk }.map { FilterColour(it.key, font = true, count = it.value) }
++    }
++
++    /**
++     * Keep only the rows of [col] whose cell fill (or, with [c]'s [FilterColour.font], whose text) is
++     * its colour, the way Excel's "Filter by Color" does: the criterion goes into the workbook's
++     * AutoFilter through the engine, so the file keeps the filter, and the rows hide as any filter's do.
++     */
++    internal suspend fun filterByColour(col: Int, c: FilterColour) {
++        val f = filter ?: return
++        val sheet = current.toUInt()
++        val area = CellSpan(f.headerRow.toUInt(), f.firstCol.toUInt(), f.lastRow.toUInt(), f.lastCol.toUInt())
++        // a column needs an AutoFilter to hold a criterion: the same one the value filter installs
++        if (!savedInFile) {
++            runCatching {
++                eng.command { sheetCommand(docId, sheet, area, "data.filter", Engine.toJson(mapOf("range" to tableRange(f))).toString()) }
++            }
++            savedInFile = true
++        }
++        runCatching { eng.command { sheetFilterByColour(docId, sheet, area, col.toUInt(), c.rgb, c.font) } }
++        filtering = true
++        filter = f.byColour(col, c)
++        changed()
 +    }
 +
 +    /** The table's range, its header row included, as Excel writes it: `A1:C9`. */
@@ -355,6 +524,8 @@ index 6cfd197..5c5879f 100644
 +            savedInFile = true
 +        }
 +        for (col in f.columns) {
++            // a column filtered by colour keeps its colour criterion: the engine holds one per column
++            if (f.colourOf(col) != null) continue
 +            val values = f.kept(col)
 +            // A column the filter leaves alone has no criterion. Sending an empty value list would
 +            // mean "keep only the blanks", which hides every row that has anything in it, so the
@@ -433,7 +604,7 @@ index 6cfd197..5c5879f 100644
  }
  
  @Composable
-@@ -439,6 +610,8 @@ fun SheetGrid(
+@@ -439,6 +652,8 @@ fun SheetGrid(
      /** A range was chosen or changed (a drag, a long press, a column or row heading). */
      onRange: (() -> Unit)? = null,
      onResize: ((Boolean, Int, Float) -> Unit)? = null,
@@ -442,7 +613,7 @@ index 6cfd197..5c5879f 100644
  ) {
      val c = pdfColors
      val sheetSurface = if (c.dark) Color(0xFF1F1F1F) else Color.White
-@@ -546,6 +719,7 @@ fun SheetGrid(
+@@ -546,6 +761,7 @@ fun SheetGrid(
              }
          }
          val resize = androidx.compose.runtime.rememberUpdatedState(onResize)
@@ -450,7 +621,7 @@ index 6cfd197..5c5879f 100644
          var guide by remember(l) { mutableStateOf<Pair<Boolean, Float>?>(null) }
          fun divider(p: Offset): HeaderDivider? {
              if (resize.value == null) return null
-@@ -575,6 +749,13 @@ fun SheetGrid(
+@@ -575,6 +791,13 @@ fun SheetGrid(
                      detectTapGestures(
                          onPress = { flinger[0]?.cancel() },
                          onTap = { p ->
@@ -464,7 +635,7 @@ index 6cfd197..5c5879f 100644
                              val whole = headingAt(p)
                              if (whole != null) {
                                  state.selected = whole
-@@ -716,6 +897,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -716,6 +939,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
      var input by remember { mutableStateOf("") }
      var menuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
      var fillMenuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -474,7 +645,7 @@ index 6cfd197..5c5879f 100644
      // the status bar's room whether or not it shows, so the sheet doesn't jump when it hides (#164)
      @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
      val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + 64.dp.toPx() } +
-@@ -810,6 +994,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -810,6 +1036,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
          Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
              SheetGrid(
                  grid, top = topPx,
@@ -488,7 +659,7 @@ index 6cfd197..5c5879f 100644
                  onResize = if (!doc.name.endsWith(".xlsx", ignoreCase = true)) null else { column, index, points ->
                      val label = if (column) columnName(index) else (index + 1).toString()
                      if (column) run("home.columnWidth", mapOf("cols" to "$label:$label", "width" to points / 0.75f))
-@@ -1136,6 +1327,18 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -1136,6 +1369,18 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                              DockKey(LucideIcons.WrapText, stringResource(R.string.sheet_wrap)) { run("home.wrapText") }
                              DockKey(LucideIcons.Percent, stringResource(R.string.sheet_percent)) { run("home.percent") }
                              DockKey(LucideIcons.Hash, stringResource(R.string.sheet_comma)) { run("home.comma") }
@@ -507,7 +678,7 @@ index 6cfd197..5c5879f 100644
                              DockKey(LucideIcons.RowsAdd, stringResource(R.string.sheet_insert_row)) { run("home.insertRows") }
                              DockKey(LucideIcons.ColumnsAdd, stringResource(R.string.sheet_insert_column)) { run("home.insertColumns") }
                              DockKey(LucideIcons.Trash2, stringResource(R.string.sheet_clear)) { run("edit.clearContents") }
-@@ -1164,13 +1367,28 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+@@ -1164,13 +1409,29 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
          val fills = listOf(R.string.sheet_fill_yellow to "#FFF2A8", R.string.sheet_fill_green to "#C9F2D0", R.string.sheet_fill_blue to "#CFE3FF", R.string.sheet_fill_pink to "#FFD3E0", R.string.sheet_fill_none to "none")
          GlassMenu(at, { fillMenuAt = null }, fills.map { (label, hex) -> GlassMenuItem(stringResource(label), LucideIcons.PaintBucket) { run("home.fillColor", mapOf("color" to hex)) } })
      }
@@ -516,6 +687,7 @@ index 6cfd197..5c5879f 100644
 +            grid, col, at,
 +            onApply = { next -> scope.launch { runCatching { grid.applyFilter(next) }.onSuccess { vm.refresh(doc) }.onFailure { vm.tell(it.userMessage) } } },
 +            onSort = { ascending -> scope.launch { runCatching { grid.sortBy(col, ascending) }.onSuccess { vm.refresh(doc) }.onFailure { vm.tell(it.userMessage) } } },
++            onColour = { c, colour -> scope.launch { runCatching { grid.filterByColour(c, colour) }.onSuccess { vm.refresh(doc) }.onFailure { vm.tell(it.userMessage) } } },
 +            onDismiss = { filterAt = null },
 +        )
 +    }
@@ -538,7 +710,7 @@ index 6cfd197..5c5879f 100644
      }
  }
  
-@@ -1506,6 +1724,32 @@ private fun DrawScope.drawSheet(
+@@ -1506,6 +1767,32 @@ private fun DrawScope.drawSheet(
      }
      drawLine(lineC, Offset(0f, head.y), Offset(size.width, head.y), 1f)
      drawLine(lineC, Offset(head.x, 0f), Offset(head.x, size.height), 1f)
@@ -571,7 +743,7 @@ index 6cfd197..5c5879f 100644
  }
  
  /**
-@@ -1606,6 +1850,44 @@ private fun Modifier.panZoomFling(
+@@ -1606,6 +1893,44 @@ private fun Modifier.panZoomFling(
      }
  }
  
@@ -859,10 +1031,10 @@ index d607a0a..cfaa714 100644
      <string name="sheet_insert_column">插入列</string>
      <string name="sheet_clear">清除内容</string>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 43abb6e..7e70ba7 100644
+index 43abb6e..24fd902 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -1066,6 +1066,17 @@
+@@ -1066,6 +1066,24 @@
      <string name="sheet_wrap">Wrap text</string>
      <string name="sheet_percent">Percent</string>
      <string name="sheet_comma">Thousands separator</string>
@@ -877,15 +1049,22 @@ index 43abb6e..7e70ba7 100644
 +    <string name="sheet_filter_no_values">This column is empty</string>
 +    <string name="sheet_filter_blanks">(Blanks)</string>
 +    <string name="sheet_filter_clear">Clear filter</string>
++    <string name="sheet_filter_search">Search values</string>
++    <string name="sheet_filter_search_clear">Clear the search</string>
++    <string name="sheet_filter_select_matching">Select all matching %1$s</string>
++    <string name="sheet_filter_no_match">Nothing matches %1$s</string>
++    <string name="sheet_filter_colours">Filter by colour</string>
++    <string name="sheet_filter_fill_colour">Fill colour</string>
++    <string name="sheet_filter_font_colour">Text colour</string>
      <string name="sheet_insert_row">Insert row</string>
      <string name="sheet_insert_column">Insert column</string>
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..c73771d
+index 0000000..7effdac
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,270 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -895,14 +1074,15 @@ index 0000000..c73771d
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
-+import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.geometry.Rect
 +import androidx.compose.ui.graphics.asAndroidBitmap
 +import androidx.compose.ui.test.captureToImage
 +import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
++import androidx.compose.ui.test.onNodeWithTag
 +import androidx.compose.ui.test.onRoot
++import androidx.compose.ui.test.performTextInput
 +import com.chethan616.clearpdf.core.*
 +import com.chethan616.clearpdf.engine.Engine
 +import com.chethan616.clearpdf.ui.PdfcraftTheme
@@ -922,12 +1102,12 @@ index 0000000..c73771d
 +
 +/**
 + * Renders the sheet screen with the filter on it, on the JVM, and writes the pictures to
-+ * `$SHOT_DIR` (or `build/screenshots`): the sheet, the filter's arrows, the panel a column's
-+ * arrow opens, and the sheet after a value is unticked.
++ * `$SHOT_DIR` (or `build/screenshots`): the sheet, the filter's arrows, the panel a column's arrow
++ * opens (with its search and its colours), and the sheet after a value or a colour is picked.
 + *
-+ * The engine is the repo's own test seam (a [MobileSession] of the sample workbook below), so the
-+ * drawing, the panel and the dock are the app's own composables, pixel for pixel; only the
-+ * workbook behind them is made up.
++ * The engine is the repo's own test seam (a [MobileSession] over the sample workbook below), so the
++ * drawing, the panel and the overlay portal are the app's own composables, pixel for pixel; only
++ * the workbook behind them is made up.
 + */
 +@RunWith(RobolectricTestRunner::class)
 +@GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -935,7 +1115,7 @@ index 0000000..c73771d
 +class FilterScreensTest {
 +    @get:Rule val ui = createEmptyComposeRule()
 +
-+    /** A small budget: a header row and eight rows, three columns. */
++    /** A small budget: a header row and eight rows, three columns, the cities coloured. */
 +    private class SampleSession : MobileSession(NoHandle) {
 +        val head = listOf("Product", "City", "Amount")
 +        val rows = listOf(
@@ -952,6 +1132,21 @@ index 0000000..c73771d
 +
 +        /** Rows the filter took out, as the engine would hide them. */
 +        var hidden: Set<Int> = emptySet()
++
++        /** The city column is coloured: Cairo green, Giza yellow, Alexandria written in blue. */
++        private fun fillAt(row: Int, col: Int): UInt? = when {
++            row == 0 -> if (col < 3) 0xFFF1F3F5u else null
++            col != 1 -> null
++            rows[row - 1][1] == "Cairo" -> 0xFFC9F2D0u
++            rows[row - 1][1] == "Giza" -> 0xFFFFF2A8u
++            else -> null
++        }
++
++        private fun inkAt(row: Int, col: Int): UInt = when {
++            row == 0 -> 0xFF1C1C1Eu
++            col == 1 && rows[row - 1][1] == "Alexandria" -> 0xFF2C6DB5u
++            else -> 0xFF141416u
++        }
 +
 +        override fun sheets(doc: ULong): List<SheetInfo> = listOf(info)
 +
@@ -990,6 +1185,13 @@ index 0000000..c73771d
 +            return "{}"
 +        }
 +
++        override fun sheetFilterByColour(doc: ULong, sheet: UInt, area: CellSpan, col: UInt, rgb: UInt, font: Boolean) {
++            val c = col.toInt()
++            hidden = (1..rows.size)
++                .filter { r -> (if (font) inkAt(r, c) else fillAt(r, c)) != rgb }
++                .toSet()
++        }
++
 +        override fun sheetCells(doc: ULong, sheet: UInt, row0: UInt, rows: UInt, col0: UInt, cols: UInt): List<CellView> {
 +            val out = ArrayList<CellView>()
 +            for (r in row0.toInt() until row0.toInt() + rows.toInt()) {
@@ -999,7 +1201,7 @@ index 0000000..c73771d
 +                        r == 0 -> head.getOrNull(c) ?: continue
 +                        else -> this.rows.getOrNull(r - 1)?.getOrNull(c) ?: continue
 +                    }
-+                    out += cell(r, c, text, header = r == 0, numeric = c == 2)
++                    out += cell(r, c, text)
 +                }
 +            }
 +            return out
@@ -1007,18 +1209,18 @@ index 0000000..c73771d
 +
 +        private val noEdge = CellEdge(0u.toUByte(), 0u, 0u.toUByte())
 +
-+        private fun cell(row: Int, col: Int, text: String, header: Boolean, numeric: Boolean) = CellView(
++        private fun cell(row: Int, col: Int, text: String) = CellView(
 +            row = row.toUInt(),
 +            col = col.toUInt(),
 +            text = text,
-+            fill = if (header) 0xFFF1F3F5u else null,
-+            ink = if (header) 0xFF1C1C1Eu else 0xFF141416u,
-+            bold = header,
++            fill = fillAt(row, col),
++            ink = inkAt(row, col),
++            bold = row == 0,
 +            italic = false,
 +            underline = false,
 +            strike = false,
 +            size = 11f,
-+            align = if (numeric) "r" else "l",
++            align = if (col == 2) "r" else "l",
 +            valign = "c",
 +            wrap = false,
 +            face = 0u.toUByte(),
@@ -1048,8 +1250,8 @@ index 0000000..c73771d
 +        println("shot ${file.absolutePath} ${bitmap.width}x${bitmap.height}")
 +    }
 +
-+    @Test fun theFilterOnASheet() {
-+        val session = SampleSession()
++    /** The sheet screen with the filter's panel on column B, as the app composes it. */
++    private fun sheetWithPanel(session: SampleSession): Triple<SheetGridState, ComponentActivity, (Int?) -> Unit> {
 +        val engine = Engine::class.java.getDeclaredConstructor(MobileSession::class.java).apply { isAccessible = true }.newInstance(session)
 +        val grid = SheetGridState(engine, 1u)
 +        runBlocking {
@@ -1064,7 +1266,7 @@ index 0000000..c73771d
 +            val scope = androidx.compose.runtime.rememberCoroutineScope()
 +            // the app's own overlay portal: a menu or a sheet is composed here and drawn by the
 +            // layer at the end of the box, as ClearApp draws them
-+            val overlays = remember { com.chethan616.clearpdf.ui.glass.GlassOverlayHost() }
++            val overlays = androidx.compose.runtime.remember { com.chethan616.clearpdf.ui.glass.GlassOverlayHost() }
 +            ClearTheme(ThemeChoice.Light) {
 +                PdfcraftTheme {
 +                    androidx.compose.runtime.CompositionLocalProvider(
@@ -1077,6 +1279,7 @@ index 0000000..c73771d
 +                                    grid, col, anchor,
 +                                    onApply = { next -> scope.launch { grid.applyFilter(next) } },
 +                                    onSort = {},
++                                    onColour = { c, colour -> scope.launch { grid.filterByColour(c, colour) } },
 +                                    onDismiss = { panelCol = null },
 +                                )
 +                            }
@@ -1086,21 +1289,50 @@ index 0000000..c73771d
 +                }
 +            }
 +        }
++        return Triple(grid, activity) { col -> panelCol = col }
++    }
++
++    @Test fun theFilterOnASheet() {
++        val session = SampleSession()
++        val (grid, activity, setPanel) = sheetWithPanel(session)
 +
 +        shoot(activity, "01-sheet-filter-off.png")
 +
 +        ui.runOnIdle { grid.filtering = true }
 +        shoot(activity, "02-filter-arrows-on.png")
 +
-+        ui.runOnIdle { panelCol = 1 }
++        ui.runOnIdle { setPanel(1) }
 +        shoot(activity, "03-filter-panel-city.png")
 +
-+        ui.runOnIdle { panelCol = null }
++        ui.runOnIdle { setPanel(null) }
 +        runBlocking {
 +            grid.applyFilter(grid.filter?.keeping(1, setOf("Cairo")))
 +            grid.loadLayout()
 +        }
 +        shoot(activity, "04-filtered-cairo-only.png")
++    }
++
++    @Test fun theSearchAndTheColours() {
++        val session = SampleSession()
++        val (grid, activity, setPanel) = sheetWithPanel(session)
++
++        ui.runOnIdle {
++            grid.filtering = true
++            setPanel(1)
++        }
++        shoot(activity, "05-panel-search-and-colours.png")
++
++        // typing narrows the list of values under the search
++        ui.onNodeWithTag("sheet_filter_search").performTextInput("ca")
++        shoot(activity, "06-panel-search-typed.png")
++
++        // picking a colour: only the rows whose cell is that colour stay
++        ui.runOnIdle { setPanel(null) }
++        runBlocking {
++            grid.filterByColour(1, FilterColour(0xFFC9F2D0u, font = false, count = 4))
++            grid.loadLayout()
++        }
++        shoot(activity, "07-filtered-by-fill-colour.png")
 +    }
 +}
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt
@@ -1207,10 +1439,10 @@ index 0000000..d9e9eed
 +    }
 +}
 diff --git a/engine/mobile/src/lib.rs b/engine/mobile/src/lib.rs
-index 93aed92..291e09a 100644
+index 93aed92..6fad576 100644
 --- a/engine/mobile/src/lib.rs
 +++ b/engine/mobile/src/lib.rs
-@@ -1014,6 +1014,11 @@ impl MobileSession {
+@@ -1014,6 +1014,25 @@ impl MobileSession {
          self.with_sheets(doc, |b| b.axes(sheet, row0, rows, col0, cols))
      }
  
@@ -1219,13 +1451,36 @@ index 93aed92..291e09a 100644
 +        self.with_sheets(doc, |b| Ok(b.autofilter(sheet)))
 +    }
 +
++    /// Keep the rows of `col` on sheet `sheet` whose cell fill (or, with `font`, whose text) is
++    /// `rgb`, as Excel's "Filter by Color" does; the rest are hidden and the file keeps the filter.
++    pub fn sheet_filter_by_colour(
++        &self,
++        doc: u64,
++        sheet: u32,
++        area: sheets::CellSpan,
++        col: u32,
++        rgb: u32,
++        font: bool,
++    ) -> Result<(), MobileError> {
++        self.with_sheets(doc, |b| b.filter_by_colour(sheet, area, col, rgb, font))
++    }
++
      /// The cells of a window of sheet `sheet` that show something, with their looks.
      pub fn sheet_cells(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
          self.with_sheets(doc, |b| b.cells(sheet, row0, rows, col0, cols))
 diff --git a/engine/mobile/src/sheets.rs b/engine/mobile/src/sheets.rs
-index a676c95..50f0b48 100644
+index a676c95..727af89 100644
 --- a/engine/mobile/src/sheets.rs
 +++ b/engine/mobile/src/sheets.rs
+@@ -6,7 +6,7 @@
+ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+ 
+ use gridcraft_engine::core::CellRef;
+-use gridcraft_engine::model::{BorderLine, BorderStyle, Color, HAlign, PatternType, Sheet, Style, Underline, VAlign, Visibility, Workbook};
++use gridcraft_engine::model::{BorderLine, BorderStyle, Color, FilterCriterion, HAlign, PatternType, Sheet, Style, Underline, VAlign, Visibility, Workbook};
+ use pdfcraft_render::PageText;
+ 
+ use crate::office::OfficeDoc;
 @@ -140,6 +140,28 @@ pub struct CellView {
      pub bottom: CellEdge,
  }
@@ -1284,3 +1539,34 @@ index a676c95..50f0b48 100644
      /// Run GridCraft command `command` with `params` on the cells of `area` on sheet `sheet` (they
      /// are selected first, as a tap selects them in the app): the Home tab's formatting, `cell.set`,
      /// inserting and deleting rows and columns, `edit.undo` and `edit.redo`, and the rest.
+@@ -214,6 +258,30 @@ impl SheetBook {
+         s.execute(command, params).map_err(err)
+     }
+ 
++    /// Filter column `col` by a colour, as Excel's "Filter by Color" does: the rows whose cell fill
++    /// (or, with `font`, whose text) is `rgb` stay and the rest are hidden. The criterion is written
++    /// into the workbook's AutoFilter, so the file keeps the filter as a filter, not as rows hidden
++    /// by hand; `data.reapply` then hides the rows through the engine, in one recorded change.
++    pub(crate) fn filter_by_colour(&self, sheet: u32, area: CellSpan, col: u32, rgb: u32, font: bool) -> Result<(), MobileError> {
++        let name = self.sheet(sheet)?.name.clone();
++        {
++            let mut s = self.lock();
++            let err = |e: gridcraft_engine::EngineError| MobileError::Command(e.to_string());
++            s.execute("sheet.activate", serde_json::json!({ "sheet": name })).map_err(err)?;
++            let d = s.doc_mut().map_err(err)?;
++            // the workbook is shared with the last save and with readers: it is copied here, so the
++            // filter is a change the file will be saved with
++            let wb = std::sync::Arc::make_mut(&mut d.wb);
++            let sh = wb.sheets.get_mut(sheet as usize).ok_or_else(|| MobileError::Command("no such sheet".into()))?;
++            let af = sh.autofilter.as_mut().ok_or_else(|| MobileError::Command("the sheet has no filter to colour".into()))?;
++            let off = col.saturating_sub(af.range.start.col);
++            af.criteria.retain(|(o, _)| *o != off);
++            af.criteria.push((off, if font { FilterCriterion::FontColor(Color::Rgb(rgb)) } else { FilterCriterion::FillColor(Color::Rgb(rgb)) }));
++        }
++        self.command(sheet, area, "data.reapply", serde_json::json!({}))?;
++        Ok(())
++    }
++
+     /// What a selection holds, for the line under the formula bar: how many cells have something
+     /// in them, how many of those are numbers, and the numbers' sum, smallest and largest. Only the
+     /// part of `area` the sheet uses is read (a whole column is its used rows), two million cells at most.
