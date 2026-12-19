@@ -882,10 +882,10 @@ index 43abb6e..7e70ba7 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..7c4de37
+index 0000000..c73771d
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,217 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -956,7 +956,7 @@ index 0000000..7c4de37
 +        override fun sheets(doc: ULong): List<SheetInfo> = listOf(info)
 +
 +        override fun sheetAxes(doc: ULong, sheet: UInt, row0: UInt, rows: UInt, col0: UInt, cols: UInt): SheetAxes {
-+            val widths = listOf(140f, 110f, 90f)
++            val widths = listOf(130f, 100f, 120f)
 +            return SheetAxes(
 +                List(cols.toInt()) { widths.getOrElse(col0.toInt() + it) { 80f } },
 +                // a hidden row takes no height, as the engine reports it
@@ -979,8 +979,12 @@ index 0000000..7c4de37
 +                if (p.optBoolean("clear", false)) return "{}"
 +                val values = p.optJSONArray("values")?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty()
 +                val blanks = p.optBoolean("blanks", false)
-+                hidden = (0 until rows.size)
-+                    .filter { if (rows[it][col].isEmpty()) !blanks else rows[it][col] !in values }
++                // the sheet's own rows: row 0 is the header, so data row i sits on row i + 1
++                hidden = (1..rows.size)
++                    .filter { r ->
++                        val text = rows[r - 1][col]
++                        if (text.isEmpty()) !blanks else text !in values
++                    }
 +                    .toSet()
 +            }
 +            return "{}"
