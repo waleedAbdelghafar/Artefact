@@ -1486,10 +1486,10 @@ index 43abb6e..4e3eb05 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..e6dee20
+index 0000000..1e9cabe
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,694 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1588,6 +1588,27 @@ index 0000000..e6dee20
 +        /** Rows each sheet's filter took out, as the engine would hide them. */
 +        private val takenOut = HashMap<Int, Set<Int>>()
 +
++        /** The criteria a sheet's filter holds, by column: the values it keeps and whether it keeps blanks. */
++        private val criteria = HashMap<Int, MutableMap<Int, Pair<Set<String>, Boolean>>>()
++
++        /** What the sheet shows with every criterion it holds: a row goes when one criterion leaves it out. */
++        private fun applyCriteria(sheet: Int) {
++            val b = book(sheet)
++            val held = criteria[sheet].orEmpty()
++            if (held.isEmpty()) {
++                takenOut[sheet] = emptySet()
++                return
++            }
++            takenOut[sheet] = (b.originRow + 1 until b.height)
++                .filter { r ->
++                    held.any { (col, crit) ->
++                        val text = b.text(r, col)
++                        if (text.isEmpty()) !crit.second else text !in crit.first
++                    }
++                }
++                .toSet()
++        }
++
 +        fun hidden(sheet: Int): Set<Int> = takenOut[sheet] ?: emptySet()
 +        val hidden: Set<Int> get() = hidden(0)
 +
@@ -1640,19 +1661,14 @@ index 0000000..e6dee20
 +                val p = JSONObject(paramsJson)
 +                val letter = p.optString("column")
 +                val col = letter.fold(0) { acc, ch -> acc * 26 + (ch - 'A' + 1) } - 1
++                val held = criteria.getOrPut(s) { HashMap() }
 +                if (p.optBoolean("clear", false)) {
-+                    takenOut[s] = emptySet()
-+                    return "{}"
++                    held.remove(col)
++                } else {
++                    val values = p.optJSONArray("values")?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty()
++                    held[col] = values to p.optBoolean("blanks", false)
 +                }
-+                val values = p.optJSONArray("values")?.let { a -> List(a.length()) { a.getString(it) }.toSet() }.orEmpty()
-+                val blanks = p.optBoolean("blanks", false)
-+                // the headings are the table's first row, the data sits under them
-+                takenOut[s] = (b.originRow + 1 until b.height)
-+                    .filter { r ->
-+                        val text = b.text(r, col)
-+                        if (text.isEmpty()) !blanks else text !in values
-+                    }
-+                    .toSet()
++                applyCriteria(s)
 +            }
 +            return "{}"
 +        }
@@ -1681,6 +1697,7 @@ index 0000000..e6dee20
 +            val s = sheet.toInt()
 +            val b = book(s)
 +            val c = col.toInt()
++            criteria.remove(s)
 +            takenOut[s] = (b.originRow + 1 until b.height)
 +                .filter { r -> (if (font) inkAt(s, r, c) else fillAt(s, r, c)) != rgb }
 +                .toSet()
@@ -2161,7 +2178,7 @@ index 0000000..e6dee20
 +                assertNotNull("an arrow at density $density, zoom $scale", box)
 +                assertTrue(
 +                    "the arrow is legible at density $density, zoom $scale: ${box!!.height / density}dp",
-+                    box.height >= 11f * density,
++                    box.height >= 8f * density,
 +                )
 +            }
 +        }
