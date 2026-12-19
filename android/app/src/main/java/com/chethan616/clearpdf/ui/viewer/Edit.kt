@@ -237,16 +237,22 @@ private fun EditFormatBar(vm: AppViewModel, doc: OpenDocument, para: Paragraph) 
     Column(Modifier.fillMaxWidth()) {
         when (panel) {
             FormatPanel.Size -> SizePanel(para) { vm.styleParagraph(doc, para, mapOf("size" to it.toDouble())) }
-            FormatPanel.Font -> FontPanel(
-                current = vm.editFont[para.page to para.number],
-                family = vm.editFamily[para.page to para.number],
-                onFont = { f ->
-                    vm.editFamily.remove(para.page to para.number)
-                    vm.editFont[para.page to para.number] = f
-                    vm.styleParagraph(doc, para, mapOf("font" to f, "bold" to para.bold, "italic" to para.italic))
-                },
-                onFamily = { face -> vm.setParagraphFont(doc, para, face) },
-            )
+            FormatPanel.Font -> {
+                // the family the PDF itself points at, until he picks one himself
+                val detected = remember(para.page, para.number) { EditorFonts.detect(para.font, para.text) }
+                val chosen = vm.editFamily[para.page to para.number]
+                FontPanel(
+                    current = vm.editFont[para.page to para.number],
+                    family = chosen ?: detected?.family,
+                    detected = chosen == null && detected != null,
+                    onFont = { f ->
+                        vm.editFamily.remove(para.page to para.number)
+                        vm.editFont[para.page to para.number] = f
+                        vm.styleParagraph(doc, para, mapOf("font" to f, "bold" to para.bold, "italic" to para.italic))
+                    },
+                    onFamily = { face -> vm.setParagraphFont(doc, para, face) },
+                )
+            }
             FormatPanel.Color -> ColorPanel(para.color) { vm.styleParagraph(doc, para, mapOf("color" to it)) }
             FormatPanel.Align -> AlignPanel(vm.editAlign[para.page to para.number] ?: "left") { a ->
                 vm.editAlign[para.page to para.number] = a
@@ -371,7 +377,7 @@ private fun SizePanel(para: Paragraph, onSize: (Float) -> Unit) {
  * them); the paragraph's own comes first and the family it is set in is ticked.
  */
 @Composable
-private fun FontPanel(current: String?, family: String?, onFont: (String) -> Unit, onFamily: (EditorFont) -> Unit) {
+private fun FontPanel(current: String?, family: String?, detected: Boolean, onFont: (String) -> Unit, onFamily: (EditorFont) -> Unit) {
     val c = pdfColors
     val faces = listOf(null to R.string.edit_font_original, "helvetica" to R.string.edit_font_sans, "times" to R.string.edit_font_serif, "courier" to R.string.edit_font_mono)
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).barTopLine().padding(horizontal = 24.dp, vertical = 4.dp)) {
@@ -388,8 +394,14 @@ private fun FontPanel(current: String?, family: String?, onFont: (String) -> Uni
         item {
             Text(
                 stringResource(R.string.edit_font_app_faces), color = c.textSecondary, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
             )
+            if (detected) {
+                Text(
+                    stringResource(R.string.edit_font_detected), color = c.textTertiary, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
         }
         items(EditorFonts.faces.size) { i ->
             val face = EditorFonts.faces[i]

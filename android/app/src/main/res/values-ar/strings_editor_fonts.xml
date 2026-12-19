@@ -5,4 +5,5 @@
     <string name="edit_font_loading">جارٍ تحميل %1$s…</string>
     <string name="licences_role_arabic_font">الخط العربي</string>
     <string name="edit_font_unusable">تعذّر تحميل %1$s على هذه الصفحة</string>
+    <string name="edit_font_detected">مكتشف من الملف</string>
 </resources>

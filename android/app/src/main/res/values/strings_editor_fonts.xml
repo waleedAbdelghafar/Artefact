@@ -5,4 +5,5 @@
     <string name="edit_font_loading">Loading %1$s…</string>
     <string name="licences_role_arabic_font">The Arabic face</string>
     <string name="edit_font_unusable">%1$s could not be loaded on this page</string>
+    <string name="edit_font_detected">Detected from the PDF</string>
 </resources>
