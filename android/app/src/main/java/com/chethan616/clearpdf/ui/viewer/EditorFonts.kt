@@ -5,7 +5,7 @@ package com.chethan616.clearpdf.ui.viewer
  * paragraph in it: the app's own faces, so a phone needs nothing installed. The name is the
  * family's own, so the panel reads like a document's font list.
  */
-internal class EditorFont(val family: String, val regular: String, val bold: String? = null) {
+class EditorFont(val family: String, val regular: String, val bold: String? = null) {
     /** The asset this family is loaded from, the heavier member when [bold] is asked for. */
     fun asset(bold: Boolean): String = if (bold) this.bold ?: regular else regular
 }
@@ -15,7 +15,7 @@ internal class EditorFont(val family: String, val regular: String, val bold: Str
  * Latin), the metric-compatible stand-ins for Arial, Times New Roman and Calibri (Arimo, Tinos,
  * Carlito), and the faces the documents themselves are drawn with.
  */
-internal object EditorFonts {
+object EditorFonts {
     val faces = listOf(
         EditorFont("Cairo", "fonts/Cairo-Regular.ttf", "fonts/Cairo-Bold.ttf"),
         EditorFont("Arimo", "fonts/Arimo-Regular.ttf", "fonts/Arimo-Bold.ttf"),
