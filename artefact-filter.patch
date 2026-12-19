@@ -1302,10 +1302,10 @@ index 43abb6e..15fe794 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..aa3b508
+index 0000000..3625fd9
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,332 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1580,6 +1580,11 @@ index 0000000..aa3b508
 +        runBlocking {
 +            grid.loadSheets()
 +            grid.loadLayout()
++            // the chosen cell's list, read through the bridge as the app reads it, and the cell's own
++            // text, so the menu marks the option the cell holds
++            grid.active = CellSpan(2u, 1u, 2u, 1u)
++            grid.loadValidation()
++            grid.readColumn(1)
 +        }
 +        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
 +        // the menu hangs under the chosen cell, as the arrow there opens it
