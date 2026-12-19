@@ -2225,8 +2225,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** The family of the app's own that a paragraph is set in, by page and paragraph. */
     val editFamily = androidx.compose.runtime.mutableStateMapOf<Pair<Int, Int>, String>()
 
-    /** The PDF font resource each of the app's faces was registered as, by page and family. */
-    private val registeredFaces = HashMap<Pair<Int, String>, String>()
+    /**
+     * The PDF font resource each of the app's faces was registered as, by page, family and weight.
+     * The weight is part of the key: a page whose bold paragraph was set in Cairo Bold must still
+     * set its regular paragraph in Cairo Regular, not in whatever face was imported first.
+     */
+    private val registeredFaces = HashMap<Triple<Int, String, Boolean>, String>()
 
     /**
      * Set [para] in one of the families Artefact ships. The face is loaded into the page first (the
@@ -2236,7 +2240,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     fun setParagraphFont(doc: OpenDocument, para: com.chethan616.clearpdf.ui.viewer.Paragraph, face: com.chethan616.clearpdf.ui.viewer.EditorFont) {
         val eng = engine ?: return
         editFamily[para.page to para.number] = face.family
-        registeredFaces[para.page to face.family]?.let { resource ->
+        registeredFaces[Triple(para.page, face.family, para.bold)]?.let { resource ->
             styleParagraph(doc, para, mapOf("font_resource" to resource))
             return
         }
@@ -2303,11 +2307,12 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         para: com.chethan616.clearpdf.ui.viewer.Paragraph,
         face: com.chethan616.clearpdf.ui.viewer.EditorFont,
     ): String? {
-        registeredFaces[para.page to face.family]?.let { return it }
+        val key = Triple(para.page, face.family, para.bold)
+        registeredFaces[key]?.let { return it }
         val file = withContext(Dispatchers.IO) { editorFont(face.asset(para.bold)) }
         val out = eng.tool("text_font_import", mapOf("doc" to doc.id, "page" to para.page + 1, "path" to file.absolutePath))
         val resource = out.optString("resource").takeIf { it.isNotEmpty() } ?: return null
-        registeredFaces[para.page to face.family] = resource
+        registeredFaces[key] = resource
         return resource
     }
 

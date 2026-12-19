@@ -206,3 +206,81 @@ fn arabic_subset_proof() {
     );
     println!("direction forced both ways, saved, reopened: ok");
 }
+
+/// A paragraph's own weight and size have to survive the edit that sets it in a bundled face: the
+/// app imports the member the paragraph's weight asks for (Cairo Regular or Cairo Bold) and the
+/// engine writes it at the paragraph's own point size. This fixture carries both shapes on one
+/// page, a regular paragraph at 40pt and a bold one at 18pt, so a face or a size carried over from
+/// the other paragraph shows up here.
+#[test]
+fn arabic_size_and_weight_proof() {
+    let Some(original) = std::env::var("ARABIC_PAIR_PDF").ok().map(|p| Arc::new(std::fs::read(&p).unwrap_or_else(|e| panic!("read {p}: {e}")))) else {
+        eprintln!("set ARABIC_PAIR_PDF to the two-paragraph fixture to run this proof");
+        return;
+    };
+    let faces = pdfcraft_fonts::embedding::matching_faces("Cairo");
+    let face = |style: &str| {
+        faces.iter().find(|f| f.style == style).unwrap_or_else(|| panic!("the bundled Cairo {style} is in this build")).bytes.to_vec()
+    };
+    let dir = proof_dir();
+    let mut s = Session::new();
+    let id = s.open("arabic-pair.pdf", None, original.clone(), None).expect("open the fixture");
+
+    // (text to write, the weight the paragraph is, its size, the face the app would import)
+    let cases = [(AFTER, false, 40.0, "Regular"), (BEFORE, true, 18.0, "Bold")];
+    for (round, (text, bold, size, style)) in cases.iter().enumerate() {
+        let blocks = s.get(id).unwrap().text_blocks(0);
+        let at = blocks
+            .iter()
+            .position(|b| b.editor_text.chars().any(is_arabic) && (b.size - size).abs() < 0.6 && b.bold == *bold)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the {style} paragraph at {size}pt: {:?}",
+                    blocks.iter().map(|b| (b.size, b.bold, b.editor_text.chars().count())).collect::<Vec<_>>()
+                )
+            });
+        println!("case {round}: paragraph {at}, {size}pt, bold={bold}, source font {:?}", blocks[at].base_font);
+
+        // The app's import: the member this paragraph's weight asks for.
+        let bytes = face(style);
+        s.apply(id, Edit::RegisterTextFont { page: 0, bytes: Arc::new(bytes.clone()) }).expect("import the family member");
+        let resource = s
+            .get(id)
+            .unwrap()
+            .text_editor_fonts(0)
+            .into_iter()
+            .find(|f| f.bytes == bytes)
+            .expect("the imported face is a page font")
+            .resource;
+
+        let styled = BlockStyle { resource: Some(resource), ..Default::default() };
+        let from = blocks[at].editor_text.clone();
+        let to = if from == *text { BEFORE.to_string() } else { text.to_string() };
+        s.apply(id, Edit::EditTextBlock { page: 0, block: at, text: to.clone(), style: styled }).expect("edit in the paragraph's own weight");
+
+        let written = |s: &Session, doc: usize, want: &str| -> Vec<(f64, bool)> {
+            s.get(doc)
+                .unwrap()
+                .text_lines(0)
+                .into_iter()
+                .filter(|l| want.contains(l.text.trim()) && !l.text.trim().is_empty())
+                .map(|l| (l.size, l.bold))
+                .collect()
+        };
+        let now = written(&s, id, &to);
+        assert!(!now.is_empty(), "the edited paragraph is on the page: {to:?}");
+        assert!(now.iter().all(|(s, _)| (s - size).abs() < 0.6), "the paragraph keeps its {size}pt size: {now:?}");
+        assert!(now.iter().all(|(_, b)| b == bold), "the paragraph keeps its weight (bold={bold}): {now:?}");
+        println!("  after the edit: {now:?}");
+
+        // Saved and reopened, it is still that size and that weight.
+        let saved = s.save_bytes(id).expect("save");
+        let name = dir.join(format!("pair-{round}.pdf"));
+        std::fs::write(&name, &saved[..]).expect("write the saved pdf");
+        let re = s.open(name.to_str().unwrap_or("pair.pdf"), None, saved, None).expect("reopen");
+        let kept = written(&s, re, &to);
+        assert!(kept.iter().all(|(s, _)| (s - size).abs() < 0.6), "the size survives a save and reopen: {kept:?}");
+        assert!(kept.iter().all(|(_, b)| b == bold), "the weight survives a save and reopen: {kept:?}");
+        println!("  after save and reopen: {kept:?}");
+    }
+}
