@@ -763,9 +763,6 @@ pub(super) fn rewrite_styled_block(
                 if !metrics.get(resource).is_some_and(|m| source_encodes(m, &s)) {
                     return Err(EditError::Invalid(format!("the selected font resource {resource} cannot show U+{:04X}", u32::from(ch))));
                 }
-                if std::env::var_os("PDFCRAFT_SHAPE_DEBUG").is_some() {
-                    eprintln!("char {:?} -> resource {resource}", ch);
-                }
                 resource.clone()
             } else if metrics.get(&source.font).is_some_and(|m| source_encodes(m, &s)) {
                 source.font.clone()
@@ -995,7 +992,13 @@ pub(super) fn rewrite_styled_block(
         let mut owner = block.lines.first().copied().unwrap_or(0);
         let mut close_row = |items: &mut Vec<(char, usize, String)>, row_index: usize| -> Result<(), EditError> {
             if let Some(drawn) = block.rows.get(row_index).and_then(|r| row_rect(r, lines)) {
-                slack = slack.max(measure(items)? - (drawn[2] - drawn[0]));
+                // The slack is a width heuristic: how much wider than drawn the source rows measure
+                // when rebuilt. A source face that cannot shape its own text is exactly the one
+                // being re-set in a chosen full face, so a measurement that fails leaves the slack
+                // at zero instead of refusing an edit the chosen face can carry out.
+                if let Ok(measured) = measure(items) {
+                    slack = slack.max(measured - (drawn[2] - drawn[0]));
+                }
             }
             items.clear();
             Ok(())
