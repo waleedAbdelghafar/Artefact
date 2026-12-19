@@ -1,0 +1,1056 @@
+diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/AppIcons.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/AppIcons.kt
+index 2487845..6145e1c 100644
+--- a/android/app/src/main/java/com/chethan616/clearpdf/ui/AppIcons.kt
++++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/AppIcons.kt
+@@ -30,6 +30,10 @@ object LucideIcons {
+     val AlignLeft: ImageVector get() = Icons.AutoMirrored.Rounded.FormatAlignLeft
+     val AlignRight: ImageVector get() = Icons.AutoMirrored.Rounded.FormatAlignRight
+     val ArrowUpDown: ImageVector get() = Icons.Rounded.SwapVert
++    /** A column ordered by its values (a filter's Sort A to Z). */
++    val ArrowDownWideNarrow: ImageVector get() = Icons.Rounded.Sort
++    /** The sheet's filter: the funnel in the dock and on each column header. */
++    val Filter: ImageVector get() = Icons.Rounded.FilterAlt
+     val HardDrive: ImageVector get() = Icons.Rounded.Storage
+     val Clock: ImageVector get() = Icons.Rounded.Schedule
+     val AudioLines: ImageVector get() = Icons.Rounded.GraphicEq
+diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt
+new file mode 100644
+index 0000000..4fad416
+--- /dev/null
++++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilter.kt
+@@ -0,0 +1,77 @@
++package com.chethan616.clearpdf.ui.sheets
++
++/**
++ * One value a column of the table holds, and how many of its rows show it.
++ */
++internal class FilterValue(val text: String, val count: Int)
++
++/**
++ * A filter over a sheet's table, as Excel keeps one in the file: the range it covers, whose first
++ * row holds the titles, and the values each of its columns keeps. The rows it leaves out are hidden,
++ * never removed, so clearing it shows them again.
++ */
++internal class SheetFilter(
++    val headerRow: Int,
++    val firstRow: Int,
++    val lastRow: Int,
++    val firstCol: Int,
++    val lastCol: Int,
++    /** The values each column keeps. A column that is absent keeps all of them. */
++    val keep: Map<Int, Set<String>> = emptyMap(),
++) {
++    /** Whether the filter leaves anything out. */
++    val active: Boolean get() = keep.isNotEmpty()
++
++    /** Whether [col] keeps every one of its values. */
++    fun keepsAll(col: Int): Boolean = keep[col] == null
++
++    /** The values [col] keeps, or null for all of them. */
++    fun kept(col: Int): Set<String>? = keep[col]
++
++    /** The same filter with [col] keeping [values] (null: all of them). */
++    fun keeping(col: Int, values: Set<String>?): SheetFilter =
++        SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol, if (values == null) keep - col else keep + (col to values))
++
++    /** The same filter keeping everything: the sheet's own rows, shown again. */
++    fun cleared(): SheetFilter = SheetFilter(headerRow, firstRow, lastRow, firstCol, lastCol)
++
++    /** The columns, in table order. */
++    val columns: IntRange get() = firstCol..lastCol
++}
++
++/** Which of two values comes first in a filter's list: numbers as numbers, the rest as text. */
++internal fun compareFilterValues(a: String, b: String): Int {
++    val na = filterNumber(a)
++    val nb = filterNumber(b)
++    if (na != null && nb != null) return na.compareTo(nb)
++    // blank sorts after every value, as Excel puts it at the foot of the list
++    if (a.isEmpty() != b.isEmpty()) return if (a.isEmpty()) 1 else -1
++    return a.compareTo(b, ignoreCase = true)
++}
++
++/** [text] as a number when it is one, else null. */
++internal fun filterNumber(text: String): Double? {
++    val t = text.trim().removeSuffix("%").replace(",", "").trim()
++    if (t.isEmpty()) return null
++    return t.toDoubleOrNull()
++}
++
++/**
++ * The values [col] holds between [firstRow] and [lastRow], counted, in the order a filter's list
++ * shows them. [textOf] gives the text a cell shows.
++ */
++internal fun distinctValues(
++    firstRow: Int,
++    lastRow: Int,
++    col: Int,
++    textOf: (Int, Int) -> String,
++): List<FilterValue> {
++    val counts = LinkedHashMap<String, Int>()
++    for (r in firstRow..lastRow) {
++        val t = textOf(r, col)
++        counts[t] = (counts[t] ?: 0) + 1
++    }
++    return counts.entries
++        .map { FilterValue(it.key, it.value) }
++        .sortedWith { a, b -> compareFilterValues(a.text, b.text) }
++}
+diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
+new file mode 100644
+index 0000000..e70a210
+--- /dev/null
++++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetFilterPanel.kt
+@@ -0,0 +1,112 @@
++package com.chethan616.clearpdf.ui.sheets
++
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import com.chethan616.clearpdf.R
++import com.chethan616.clearpdf.ui.LucideIcons
++import com.chethan616.clearpdf.ui.glass.GlassMenuItem
++import com.chethan616.clearpdf.ui.glass.GlassMenuLayout
++import com.chethan616.clearpdf.ui.glass.LocalGlassInk
++import com.chethan616.clearpdf.ui.glass.MenuRows
++import com.chethan616.clearpdf.ui.theme.ClearType
++
++/**
++ * A column's filter, as a spreadsheet shows it: the two ways to order the rows, every value the
++ * column holds with its tick, and the way to take the filter off. A tick takes effect at once: the
++ * rows it leaves out are hidden in the sheet, as Excel hides them, and shown again when it is
++ * ticked back.
++ */
++@Composable
++internal fun SheetFilterPanel(
++    state: SheetGridState,
++    col: Int,
++    anchor: Rect,
++    onApply: (SheetFilter?) -> Unit,
++    onSort: (Boolean) -> Unit,
++    onDismiss: () -> Unit,
++) {
++    val filter = state.filter ?: return
++    var values by remember(col) { mutableStateOf<List<FilterValue>?>(null) }
++    LaunchedEffect(col, filter.firstRow, filter.lastRow, state.current) {
++        state.readColumn(col)
++        values = distinctValues(filter.firstRow, filter.lastRow, col) { r, c -> state.columnText(c, r) }
++    }
++    val ink = LocalGlassInk.current
++    val kept = filter.kept(col)
++    val allTicked = kept == null
++    // what the column keeps, after a tick or an untick; every value ticked is no filter at all
++    fun keep(next: Set<String>?) {
++        val now = state.filter ?: return
++        val list = values
++        val every = if (next != null && list != null) list.all { it.text in next } else false
++        onApply(now.keeping(col, if (every) null else next))
++    }
++    GlassMenuLayout(anchor, onDismiss, width = 272.dp, maxHeight = 520.dp) {
++        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
++            Text(
++                stringResource(R.string.sheet_filter_of, columnName(col)),
++                style = ClearType.Caption, color = ink.copy(alpha = 0.62f), maxLines = 1, overflow = TextOverflow.Ellipsis,
++            )
++        }
++        MenuRows(
++            buildList {
++                add(
++                    GlassMenuItem(
++                        stringResource(R.string.sheet_filter_sort_asc), LucideIcons.ArrowDownWideNarrow,
++                        section = stringResource(R.string.sheet_filter_order),
++                    ) { onSort(true); onDismiss() },
++                )
++                add(
++                    GlassMenuItem(stringResource(R.string.sheet_filter_sort_desc), LucideIcons.ArrowUpDown) {
++                        onSort(false)
++                        onDismiss()
++                    },
++                )
++                add(
++                    GlassMenuItem(
++                        stringResource(R.string.sheet_filter_select_all), if (allTicked) LucideIcons.Check else null,
++                        section = stringResource(R.string.sheet_filter_values),
++                    ) { keep(if (allTicked) emptySet() else null) },
++                )
++                val list = values
++                if (list == null) {
++                    add(GlassMenuItem(stringResource(R.string.sheet_filter_reading), null) {})
++                } else if (list.isEmpty()) {
++                    add(GlassMenuItem(stringResource(R.string.sheet_filter_no_values), null) {})
++                } else {
++                    for (v in list) {
++                        val ticked = kept == null || v.text in kept
++                        val name = if (v.text.isEmpty()) stringResource(R.string.sheet_filter_blanks) else v.text
++                        add(GlassMenuItem(name, if (ticked) LucideIcons.Check else null) {
++                            val now = state.filter
++                            if (now != null) {
++                                val have = (now.kept(col) ?: list.map { it.text }.toSet()).toMutableSet()
++                                if (!have.add(v.text)) have.remove(v.text)
++                                keep(have)
++                            }
++                        })
++                    }
++                }
++                add(
++                    GlassMenuItem(stringResource(R.string.sheet_filter_clear), LucideIcons.X) {
++                        onApply(state.filter?.cleared())
++                        onDismiss()
++                    },
++                )
++            },
++        ) { item -> item.onClick() }
++    }
++}
+diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
+index 6cfd197..04d0160 100644
+--- a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
++++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
+@@ -183,7 +183,7 @@ internal class SheetLayout(val info: SheetInfo, val colX: FloatArray, val rowY:
+ }
+ 
+ /** "A", "B", …, "Z", "AA", … */
+-private fun columnName(c: Int): String {
++internal fun columnName(c: Int): String {
+     var n = c + 1
+     val sb = StringBuilder()
+     while (n > 0) {
+@@ -251,6 +251,15 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+     /** Bumped when the workbook changed: the layout and cells are fetched again. */
+     var version by mutableIntStateOf(0)
+ 
++    /** The table this sheet's filter covers, and the values it keeps (from the file, or set here). */
++    internal var filter by mutableStateOf<SheetFilter?>(null)
++    /** Whether the workbook itself holds an AutoFilter on this sheet: it is then saved with the file. */
++    internal var savedInFile by mutableStateOf(false)
++    /** Whether the table is being filtered: the header arrows show, and the dock's filter reads on. */
++    internal var filtering by mutableStateOf(false)
++    /** What each column the filter read shows, by row: the values it lists. */
++    private val columnTexts = HashMap<Int, Map<Int, String>>()
++
+     internal suspend fun loadSheets() {
+         sheets = runCatching { eng.command { sheets(docId) } }.getOrDefault(emptyList())
+         if (sheets.getOrNull(current)?.hidden != false) current = sheets.indexOfFirst { !it.hidden }.coerceAtLeast(0)
+@@ -264,12 +273,18 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+         hits = emptyList()
+         pan = Offset.Zero
+         pictures = emptyList()
++        // the filter belongs to the sheet it was set on: the next one brings its own
++        filter = null
++        savedInFile = false
++        filtering = false
+         current = index
+     }
+ 
+     internal suspend fun loadLayout() {
+         val info = sheets.getOrNull(current) ?: return
+         val sheet = current
++        // a filter the file itself holds is read before the grid is laid out
++        if (filter == null) loadSavedFilter()
+         val rows = min(info.rows.toInt() + SPARE_ROWS, 20_000)
+         val cols = min(info.cols.toInt() + SPARE_COLS, 2_000)
+         val loaded = runCatching {
+@@ -285,7 +300,12 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+         // the cells were made ready against the old layout's merges: they are fetched again
+         blocks.clear()
+         texted.clear()
++        columnTexts.clear()
+         layout = loaded
++        // the table the filter arrows sit on: the header row and the rows under it
++        if (filter == null && info.rows.toInt() > 1 && info.cols.toInt() > 0) {
++            filter = SheetFilter(0, 1, info.rows.toInt() - 1, 0, info.cols.toInt() - 1)
++        }
+         pictures = runCatching {
+             eng.command {
+                 sheetPictures(docId, sheet.toUInt()).mapNotNull { p ->
+@@ -372,6 +392,150 @@ class SheetGridState internal constructor(private val eng: Engine, private val d
+     fun changed() {
+         version++
+     }
++
++    /**
++     * The filter the file itself holds, if it holds one: the table it covers and the values each of
++     * its columns keeps. Its rows are already hidden in the workbook, so the sheet opens showing
++     * what Excel shows; this brings the arrows and the ticks with it.
++     */
++    private suspend fun loadSavedFilter() {
++        val info = sheets.getOrNull(current) ?: return
++        if (info.rows.toInt() <= 1) return
++        val saved = runCatching { eng.command { sheetAutofilter(docId, current.toUInt()) } }.getOrNull() ?: return
++        val keep = HashMap<Int, Set<String>>()
++        for (c in saved.columns) {
++            if (!c.applied) continue
++            keep[c.col.toInt()] = c.values.toSet() + (if (c.blanks) setOf("") else emptySet())
++        }
++        savedInFile = true
++        filtering = true
++        filter = SheetFilter(
++            headerRow = saved.firstRow.toInt(),
++            firstRow = saved.firstRow.toInt() + 1,
++            lastRow = saved.lastRow.toInt(),
++            firstCol = saved.firstCol.toInt(),
++            lastCol = saved.lastCol.toInt(),
++            keep = keep,
++        )
++    }
++
++    /** What the cell at [row], [col] shows, as the filter read that column. */
++    internal fun columnText(col: Int, row: Int): String = columnTexts[col]?.get(row).orEmpty()
++
++    /** Read every cell of [col] from the sheet itself, so the filter can list what it holds. */
++    internal suspend fun readColumn(col: Int): Map<Int, String> {
++        columnTexts[col]?.let { return it }
++        val sheet = current
++        val last = (sheets.getOrNull(sheet)?.rows?.toInt() ?: 0).coerceAtLeast(1)
++        val cells = runCatching {
++            eng.command { sheetCells(docId, sheet.toUInt(), 0u, last.toUInt(), col.toUInt(), 1u) }
++        }.getOrDefault(emptyList())
++        val map = HashMap<Int, String>(cells.size * 2)
++        for (v in cells) if (v.col.toInt() == col) map[v.row.toInt()] = v.text
++        columnTexts[col] = map
++        return map
++    }
++
++    /** The table's range, its header row included, as Excel writes it: `A1:C9`. */
++    private fun tableRange(f: SheetFilter): String =
++        "${columnName(f.firstCol)}${f.headerRow + 1}:${columnName(f.lastCol)}${f.lastRow + 1}"
++
++    /**
++     * Put [next] over the sheet's table the way Excel keeps a filter in the file: the workbook's
++     * AutoFilter is set, and the rows the filter leaves out are hidden, never removed. A filter that
++     * keeps everything (or null) takes it off and shows those rows again; rows hidden by hand stay
++     * hidden, as Excel leaves them.
++     */
++    internal suspend fun applyFilter(next: SheetFilter?) {
++        val f = next ?: return
++        val sheet = current.toUInt()
++        val area = CellSpan(f.headerRow.toUInt(), f.firstCol.toUInt(), f.lastRow.toUInt(), f.lastCol.toUInt())
++        suspend fun command(name: String, params: Map<String, Any?>) {
++            eng.command { sheetCommand(docId, sheet, area, name, Engine.toJson(params).toString()) }
++        }
++        filtering = true
++        if (!f.active) {
++            if (savedInFile) {
++                command("data.filter", mapOf("range" to tableRange(f)))
++                savedInFile = false
++            }
++            filter = f
++            changed()
++            return
++        }
++        if (!savedInFile) {
++            command("data.filter", mapOf("range" to tableRange(f)))
++            savedInFile = true
++        }
++        for (col in f.columns) {
++            val values = f.kept(col)
++            command(
++                "data.filterBy",
++                mapOf(
++                    "column" to columnName(col),
++                    "values" to (values?.toList() ?: emptyList<String>()),
++                    "blanks" to (values == null || "" in values),
++                ),
++            )
++        }
++        filter = f
++        changed()
++    }
++
++    /**
++     * Order the table's rows by [col], as Sort A to Z and Sort Z to A do in Excel: the rows move,
++     * nothing is dropped.
++     */
++    internal suspend fun sortBy(col: Int, ascending: Boolean) {
++        val f = filter ?: return
++        val sheet = current.toUInt()
++        val area = CellSpan(f.headerRow.toUInt(), f.firstCol.toUInt(), f.lastRow.toUInt(), f.lastCol.toUInt())
++        val params = mapOf(
++            "range" to tableRange(f),
++            "header" to true,
++            "keys" to listOf(mapOf("column" to columnName(col), "order" to if (ascending) "asc" else "desc")),
++        )
++        runCatching { eng.command { sheetCommand(docId, sheet, area, "data.sort", Engine.toJson(params).toString()) } }
++        changed()
++    }
++
++    /**
++     * Turn filtering on for the sheet's table: the AutoFilter goes into the workbook, so the header
++     * arrows have a filter to open and the file keeps it. Rows stay as they are until a column's
++     * values are ticked.
++     */
++    internal suspend fun startFiltering() {
++        val f = filter ?: return
++        if (!savedInFile) {
++            val sheet = current.toUInt()
++            val area = CellSpan(f.headerRow.toUInt(), f.firstCol.toUInt(), f.lastRow.toUInt(), f.lastCol.toUInt())
++            runCatching {
++                eng.command { sheetCommand(docId, sheet, area, "data.filter", Engine.toJson(mapOf("range" to tableRange(f))).toString()) }
++            }
++            savedInFile = true
++        }
++        filtering = true
++        changed()
++    }
++
++    /**
++     * Turn filtering off: the AutoFilter leaves the workbook and every row it hid comes back. Rows
++     * hidden by hand stay hidden, as Excel leaves them, and no cell is touched.
++     */
++    internal suspend fun stopFiltering() {
++        val f = filter ?: return
++        if (savedInFile) {
++            val sheet = current.toUInt()
++            val area = CellSpan(f.headerRow.toUInt(), f.firstCol.toUInt(), f.lastRow.toUInt(), f.lastCol.toUInt())
++            runCatching {
++                eng.command { sheetCommand(docId, sheet, area, "data.filter", Engine.toJson(mapOf("range" to tableRange(f))).toString()) }
++            }
++            savedInFile = false
++        }
++        filter = f.cleared()
++        filtering = false
++        changed()
++    }
+ }
+ 
+ @Composable
+@@ -439,6 +603,8 @@ fun SheetGrid(
+     /** A range was chosen or changed (a drag, a long press, a column or row heading). */
+     onRange: (() -> Unit)? = null,
+     onResize: ((Boolean, Int, Float) -> Unit)? = null,
++    /** A tap on a column's filter arrow: the column, and where the arrow is on the grid. */
++    onFilterArrow: ((Int, Offset) -> Unit)? = null,
+ ) {
+     val c = pdfColors
+     val sheetSurface = if (c.dark) Color(0xFF1F1F1F) else Color.White
+@@ -546,6 +712,7 @@ fun SheetGrid(
+             }
+         }
+         val resize = androidx.compose.runtime.rememberUpdatedState(onResize)
++        val filterArrow = androidx.compose.runtime.rememberUpdatedState(onFilterArrow)
+         var guide by remember(l) { mutableStateOf<Pair<Boolean, Float>?>(null) }
+         fun divider(p: Offset): HeaderDivider? {
+             if (resize.value == null) return null
+@@ -575,6 +742,13 @@ fun SheetGrid(
+                     detectTapGestures(
+                         onPress = { flinger[0]?.cancel() },
+                         onTap = { p ->
++                            val f = state.filter?.takeIf { state.filtering }
++                            val arrow = f?.let { filterArrowAt(l, state, px * state.scale, px, p - Offset(0f, room.value), it.headerRow) }
++                            if (arrow != null) {
++                                feel(com.chethan616.clearpdf.ui.glass.Feel.Tick)
++                                filterArrow.value?.invoke(arrow.first, arrow.second)
++                                return@detectTapGestures
++                            }
+                             val whole = headingAt(p)
+                             if (whole != null) {
+                                 state.selected = whole
+@@ -716,6 +890,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+     var input by remember { mutableStateOf("") }
+     var menuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+     var fillMenuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
++    // the column whose filter is open, and where its arrow is on the screen
++    var filterAt by remember { mutableStateOf<Pair<Int, androidx.compose.ui.geometry.Rect>?>(null) }
++    var gridOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+     // the status bar's room whether or not it shows, so the sheet doesn't jump when it hides (#164)
+     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+     val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + 64.dp.toPx() } +
+@@ -810,6 +987,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+             SheetGrid(
+                 grid, top = topPx,
++                modifier = Modifier.onGloballyPositioned {
++                    gridOrigin = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero)
++                },
++                onFilterArrow = { col, at ->
++                    val p = gridOrigin + at
++                    filterAt = col to androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + 1f, p.y + 1f)
++                },
+                 onResize = if (!doc.name.endsWith(".xlsx", ignoreCase = true)) null else { column, index, points ->
+                     val label = if (column) columnName(index) else (index + 1).toString()
+                     if (column) run("home.columnWidth", mapOf("cols" to "$label:$label", "width" to points / 0.75f))
+@@ -1136,6 +1320,18 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+                             DockKey(LucideIcons.WrapText, stringResource(R.string.sheet_wrap)) { run("home.wrapText") }
+                             DockKey(LucideIcons.Percent, stringResource(R.string.sheet_percent)) { run("home.percent") }
+                             DockKey(LucideIcons.Hash, stringResource(R.string.sheet_comma)) { run("home.comma") }
++                            // the filter, on or off: its funnel takes the accent while the table is filtered
++                            DockKey(
++                                LucideIcons.Filter, stringResource(R.string.sheet_filter_toggle),
++                                tint = if (grid.filtering) Candy.Sky else Color.Unspecified,
++                            ) {
++                                scope.launch {
++                                    runCatching { if (grid.filtering) grid.stopFiltering() else grid.startFiltering() }
++                                        .onSuccess { vm.refresh(doc) }
++                                        .onFailure { vm.tell(it.userMessage) }
++                                }
++                            }
++
+                             DockKey(LucideIcons.RowsAdd, stringResource(R.string.sheet_insert_row)) { run("home.insertRows") }
+                             DockKey(LucideIcons.ColumnsAdd, stringResource(R.string.sheet_insert_column)) { run("home.insertColumns") }
+                             DockKey(LucideIcons.Trash2, stringResource(R.string.sheet_clear)) { run("edit.clearContents") }
+@@ -1164,13 +1360,28 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
+         val fills = listOf(R.string.sheet_fill_yellow to "#FFF2A8", R.string.sheet_fill_green to "#C9F2D0", R.string.sheet_fill_blue to "#CFE3FF", R.string.sheet_fill_pink to "#FFD3E0", R.string.sheet_fill_none to "none")
+         GlassMenu(at, { fillMenuAt = null }, fills.map { (label, hex) -> GlassMenuItem(stringResource(label), LucideIcons.PaintBucket) { run("home.fillColor", mapOf("color" to hex)) } })
+     }
++    filterAt?.let { (col, at) ->
++        SheetFilterPanel(
++            grid, col, at,
++            onApply = { next -> scope.launch { runCatching { grid.applyFilter(next) }.onSuccess { vm.refresh(doc) }.onFailure { vm.tell(it.userMessage) } } },
++            onSort = { ascending -> scope.launch { runCatching { grid.sortBy(col, ascending) }.onSuccess { vm.refresh(doc) }.onFailure { vm.tell(it.userMessage) } } },
++            onDismiss = { filterAt = null },
++        )
++    }
+ }
+ 
+ /** One glyph of a dock, in the glass's ink. */
+ @Composable
+-private fun DockKey(icon: ImageVector, label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
++private fun DockKey(
++    icon: ImageVector,
++    label: String,
++    enabled: Boolean = true,
++    modifier: Modifier = Modifier,
++    tint: Color = Color.Unspecified,
++    onClick: () -> Unit,
++) {
+     Box(modifier.size(40.dp).pressable({ if (enabled) onClick() }), contentAlignment = Alignment.Center) {
+-        GlassIcon(icon, label, Modifier.size(21.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f })
++        GlassIcon(icon, label, Modifier.size(21.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f }, tint = tint)
+     }
+ }
+ 
+@@ -1506,6 +1717,32 @@ private fun DrawScope.drawSheet(
+     }
+     drawLine(lineC, Offset(0f, head.y), Offset(size.width, head.y), 1f)
+     drawLine(lineC, Offset(head.x, 0f), Offset(head.x, size.height), 1f)
++    // the filter arrows: one on each header cell of the table, as a spreadsheet puts them
++    state.filter?.takeIf { state.filtering }?.let { f ->
++        clipRect(head.x, head.y, size.width, size.height) {
++            for (col in 0 until l.cols) {
++                val box = filterArrowBox(l, state, k, density, col, f.headerRow) ?: continue
++                if (box.right < head.x || box.left > size.width || box.bottom < head.y || box.top > size.height) continue
++                // a column that leaves something out shows its arrow in the accent, the rest faintly
++                val wash = if (f.keepsAll(col)) ink.copy(alpha = 0.45f) else accent
++                drawRoundRect(
++                    if (dark) Color(0xFF3A3B3D) else Color(0xFFE8EBF1),
++                    box.topLeft, box.size, androidx.compose.ui.geometry.CornerRadius(box.height * 0.28f),
++                )
++                val cx = box.center.x
++                val cy = box.center.y
++                val w = box.width * 0.26f
++                val h = box.height * 0.2f
++                val arrow = androidx.compose.ui.graphics.Path().apply {
++                    moveTo(cx - w, cy - h)
++                    lineTo(cx + w, cy - h)
++                    lineTo(cx, cy + h)
++                    close()
++                }
++                drawPath(arrow, wash)
++            }
++        }
++    }
+ }
+ 
+ /**
+@@ -1606,6 +1843,44 @@ private fun Modifier.panZoomFling(
+     }
+ }
+ 
++/**
++ * The filter arrow's box on the header row of [col], in the grid's own pixels with its top at 0:
++ * a small button at the cell's right edge, as wide as it is tall. Null when that cell is off the
++ * grid or too small to press.
++ */
++internal fun filterArrowBox(l: SheetLayout, state: SheetGridState, k: Float, density: Float, col: Int, headerRow: Int): Rect? {
++    if (col < 0 || col + 1 >= l.colX.size || headerRow < 0 || headerRow + 1 >= l.rowY.size) return null
++    val head = Offset(HEAD_W * k.coerceAtMost(density * 1.5f), HEAD_H * k.coerceAtMost(density * 1.5f))
++    val fr = minOf(l.info.frozenRows.toInt(), l.rows)
++    val fc = minOf(l.info.frozenCols.toInt(), l.cols)
++    val shiftX = if (col >= fc) state.pan.x else 0f
++    val shiftY = if (headerRow >= fr) state.pan.y else 0f
++    val x0 = head.x + l.colX[col] * k + shiftX
++    val x1 = head.x + l.colX[col + 1] * k + shiftX
++    val y0 = head.y + l.rowY[headerRow] * k + shiftY
++    val y1 = head.y + l.rowY[headerRow + 1] * k + shiftY
++    val size = minOf(y1 - y0, x1 - x0) * 0.62f
++    // too small to see or to press
++    if (size < 9f * density) return null
++    val right = x1 - 3f * density
++    val top = y0 + (y1 - y0 - size) / 2f
++    return Rect(right - size, top, right, top + size)
++}
++
++/**
++ * The column whose filter arrow is under [p] (a point in the grid's own pixels), and where that
++ * arrow is; null when the point is on no arrow.
++ */
++internal fun filterArrowAt(l: SheetLayout, state: SheetGridState, k: Float, density: Float, p: Offset, headerRow: Int): Pair<Int, Offset>? {
++    for (col in 0 until l.cols) {
++        val box = filterArrowBox(l, state, k, density, col, headerRow) ?: continue
++        // a little room round the arrow, so a thumb finds it
++        val reach = 5f * density
++        if (p.x >= box.left - reach && p.x <= box.right + reach && p.y >= box.top - reach && p.y <= box.bottom + reach) return col to box.center
++    }
++    return null
++}
++
+ /**
+  * Where the corner before row [row] and column [col] is on the grid (pixels; the grid's top is 0):
+  * the frozen rows and columns stay put, the rest move with the sheet.
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index 5734523..3c63f23 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1064,6 +1064,17 @@
+     <string name="sheet_wrap">التفاف النص</string>
+     <string name="sheet_percent">نسبة مئوية</string>
+     <string name="sheet_comma">فاصل الآلاف</string>
++    <string name="sheet_filter_toggle">تصفية</string>
++    <string name="sheet_filter_of">العمود %1$s</string>
++    <string name="sheet_filter_order">الترتيب</string>
++    <string name="sheet_filter_sort_asc">ترتيب من أ إلى ي</string>
++    <string name="sheet_filter_sort_desc">ترتيب من ي إلى أ</string>
++    <string name="sheet_filter_values">القيم</string>
++    <string name="sheet_filter_select_all">تحديد الكل</string>
++    <string name="sheet_filter_reading">جارٍ قراءة القيم…</string>
++    <string name="sheet_filter_no_values">هذا العمود فارغ</string>
++    <string name="sheet_filter_blanks">(فراغ)</string>
++    <string name="sheet_filter_clear">إزالة التصفية</string>
+     <string name="sheet_insert_row">إدراج صف</string>
+     <string name="sheet_insert_column">إدراج عمود</string>
+     <string name="sheet_clear">مسح المحتوى</string>
+diff --git a/android/app/src/main/res/values-de/strings.xml b/android/app/src/main/res/values-de/strings.xml
+index a9cd98a..2ea8a68 100644
+--- a/android/app/src/main/res/values-de/strings.xml
++++ b/android/app/src/main/res/values-de/strings.xml
+@@ -1418,6 +1418,17 @@
+     <string name="sheet_wrap">Text umbrechen</string>
+     <string name="sheet_percent">Prozent</string>
+     <string name="sheet_comma">Tausendertrennzeichen</string>
++    <string name="sheet_filter_toggle">Filter</string>
++    <string name="sheet_filter_of">Spalte %1$s</string>
++    <string name="sheet_filter_order">Reihenfolge</string>
++    <string name="sheet_filter_sort_asc">Aufsteigend sortieren</string>
++    <string name="sheet_filter_sort_desc">Absteigend sortieren</string>
++    <string name="sheet_filter_values">Werte</string>
++    <string name="sheet_filter_select_all">Alle auswählen</string>
++    <string name="sheet_filter_reading">Werte werden gelesen…</string>
++    <string name="sheet_filter_no_values">Diese Spalte ist leer</string>
++    <string name="sheet_filter_blanks">(Leer)</string>
++    <string name="sheet_filter_clear">Filter aufheben</string>
+     <string name="sheet_insert_row">Zeile einfügen</string>
+     <string name="sheet_insert_column">Spalte einfügen</string>
+     <string name="sheet_clear">Inhalt löschen</string>
+diff --git a/android/app/src/main/res/values-es/strings.xml b/android/app/src/main/res/values-es/strings.xml
+index a1225ee..b8ae72b 100644
+--- a/android/app/src/main/res/values-es/strings.xml
++++ b/android/app/src/main/res/values-es/strings.xml
+@@ -1426,6 +1426,17 @@
+     <string name="sheet_wrap">Ajustar texto</string>
+     <string name="sheet_percent">Porcentaje</string>
+     <string name="sheet_comma">Separador de miles</string>
++    <string name="sheet_filter_toggle">Filtrar</string>
++    <string name="sheet_filter_of">Columna %1$s</string>
++    <string name="sheet_filter_order">Orden</string>
++    <string name="sheet_filter_sort_asc">Ordenar de A a Z</string>
++    <string name="sheet_filter_sort_desc">Ordenar de Z a A</string>
++    <string name="sheet_filter_values">Valores</string>
++    <string name="sheet_filter_select_all">Seleccionar todo</string>
++    <string name="sheet_filter_reading">Leyendo los valores…</string>
++    <string name="sheet_filter_no_values">Esta columna está vacía</string>
++    <string name="sheet_filter_blanks">(En blanco)</string>
++    <string name="sheet_filter_clear">Quitar filtro</string>
+     <string name="sheet_insert_row">Insertar fila</string>
+     <string name="sheet_insert_column">Insertar columna</string>
+     <string name="sheet_clear">Borrar contenido</string>
+diff --git a/android/app/src/main/res/values-fr/strings.xml b/android/app/src/main/res/values-fr/strings.xml
+index 33f8ade..5723464 100644
+--- a/android/app/src/main/res/values-fr/strings.xml
++++ b/android/app/src/main/res/values-fr/strings.xml
+@@ -1298,6 +1298,17 @@
+     <string name="sheet_wrap">Renvoyer à la ligne</string>
+     <string name="sheet_percent">Pourcentage</string>
+     <string name="sheet_comma">Séparateur de milliers</string>
++    <string name="sheet_filter_toggle">Filtrer</string>
++    <string name="sheet_filter_of">Colonne %1$s</string>
++    <string name="sheet_filter_order">Ordre</string>
++    <string name="sheet_filter_sort_asc">Trier de A à Z</string>
++    <string name="sheet_filter_sort_desc">Trier de Z à A</string>
++    <string name="sheet_filter_values">Valeurs</string>
++    <string name="sheet_filter_select_all">Tout sélectionner</string>
++    <string name="sheet_filter_reading">Lecture des valeurs…</string>
++    <string name="sheet_filter_no_values">Cette colonne est vide</string>
++    <string name="sheet_filter_blanks">(Vides)</string>
++    <string name="sheet_filter_clear">Effacer le filtre</string>
+     <string name="sheet_insert_row">Insérer une ligne</string>
+     <string name="sheet_insert_column">Insérer une colonne</string>
+     <string name="sheet_clear">Effacer le contenu</string>
+diff --git a/android/app/src/main/res/values-it/strings.xml b/android/app/src/main/res/values-it/strings.xml
+index 7e67c9a..34ea7d2 100644
+--- a/android/app/src/main/res/values-it/strings.xml
++++ b/android/app/src/main/res/values-it/strings.xml
+@@ -1408,6 +1408,17 @@
+     <string name="sheet_wrap">Testo a capo</string>
+     <string name="sheet_percent">Percentuale</string>
+     <string name="sheet_comma">Separatore delle migliaia</string>
++    <string name="sheet_filter_toggle">Filtra</string>
++    <string name="sheet_filter_of">Colonna %1$s</string>
++    <string name="sheet_filter_order">Ordine</string>
++    <string name="sheet_filter_sort_asc">Ordina dalla A alla Z</string>
++    <string name="sheet_filter_sort_desc">Ordina dalla Z alla A</string>
++    <string name="sheet_filter_values">Valori</string>
++    <string name="sheet_filter_select_all">Seleziona tutto</string>
++    <string name="sheet_filter_reading">Lettura dei valori…</string>
++    <string name="sheet_filter_no_values">Questa colonna è vuota</string>
++    <string name="sheet_filter_blanks">(Vuote)</string>
++    <string name="sheet_filter_clear">Rimuovi filtro</string>
+     <string name="sheet_insert_row">Inserisci riga</string>
+     <string name="sheet_insert_column">Inserisci colonna</string>
+     <string name="sheet_clear">Cancella contenuto</string>
+diff --git a/android/app/src/main/res/values-pt-rBR/strings.xml b/android/app/src/main/res/values-pt-rBR/strings.xml
+index e1211ae..8fa2aed 100644
+--- a/android/app/src/main/res/values-pt-rBR/strings.xml
++++ b/android/app/src/main/res/values-pt-rBR/strings.xml
+@@ -1003,6 +1003,17 @@
+     <string name="sheet_wrap">Quebrar texto</string>
+     <string name="sheet_percent">Porcentagem</string>
+     <string name="sheet_comma">Separador de milhar</string>
++    <string name="sheet_filter_toggle">Filtrar</string>
++    <string name="sheet_filter_of">Coluna %1$s</string>
++    <string name="sheet_filter_order">Ordem</string>
++    <string name="sheet_filter_sort_asc">Classificar de A a Z</string>
++    <string name="sheet_filter_sort_desc">Classificar de Z a A</string>
++    <string name="sheet_filter_values">Valores</string>
++    <string name="sheet_filter_select_all">Selecionar tudo</string>
++    <string name="sheet_filter_reading">Lendo os valores…</string>
++    <string name="sheet_filter_no_values">Esta coluna está vazia</string>
++    <string name="sheet_filter_blanks">(Vazias)</string>
++    <string name="sheet_filter_clear">Limpar filtro</string>
+     <string name="sheet_insert_row">Inserir linha</string>
+     <string name="sheet_insert_column">Inserir coluna</string>
+     <string name="sheet_clear">Limpar conteúdo</string>
+diff --git a/android/app/src/main/res/values-pt/strings.xml b/android/app/src/main/res/values-pt/strings.xml
+index 7b987d5..ae56839 100644
+--- a/android/app/src/main/res/values-pt/strings.xml
++++ b/android/app/src/main/res/values-pt/strings.xml
+@@ -1003,6 +1003,17 @@
+     <string name="sheet_wrap">Moldar texto</string>
+     <string name="sheet_percent">Percentagem</string>
+     <string name="sheet_comma">Separador de milhares</string>
++    <string name="sheet_filter_toggle">Filtrar</string>
++    <string name="sheet_filter_of">Coluna %1$s</string>
++    <string name="sheet_filter_order">Ordem</string>
++    <string name="sheet_filter_sort_asc">Ordenar de A a Z</string>
++    <string name="sheet_filter_sort_desc">Ordenar de Z a A</string>
++    <string name="sheet_filter_values">Valores</string>
++    <string name="sheet_filter_select_all">Selecionar tudo</string>
++    <string name="sheet_filter_reading">A ler os valores…</string>
++    <string name="sheet_filter_no_values">Esta coluna está vazia</string>
++    <string name="sheet_filter_blanks">(Vazias)</string>
++    <string name="sheet_filter_clear">Limpar filtro</string>
+     <string name="sheet_insert_row">Inserir linha</string>
+     <string name="sheet_insert_column">Inserir coluna</string>
+     <string name="sheet_clear">Limpar conteúdo</string>
+diff --git a/android/app/src/main/res/values-ru/strings.xml b/android/app/src/main/res/values-ru/strings.xml
+index 4a8a5de..d411ad9 100644
+--- a/android/app/src/main/res/values-ru/strings.xml
++++ b/android/app/src/main/res/values-ru/strings.xml
+@@ -1031,6 +1031,17 @@
+     <string name="sheet_wrap">Перенос текста</string>
+     <string name="sheet_percent">Процент</string>
+     <string name="sheet_comma">Разделитель групп разрядов</string>
++    <string name="sheet_filter_toggle">Фильтр</string>
++    <string name="sheet_filter_of">Столбец %1$s</string>
++    <string name="sheet_filter_order">Порядок</string>
++    <string name="sheet_filter_sort_asc">Сортировать от А до Я</string>
++    <string name="sheet_filter_sort_desc">Сортировать от Я до А</string>
++    <string name="sheet_filter_values">Значения</string>
++    <string name="sheet_filter_select_all">Выбрать все</string>
++    <string name="sheet_filter_reading">Чтение значений…</string>
++    <string name="sheet_filter_no_values">Этот столбец пуст</string>
++    <string name="sheet_filter_blanks">(Пустые)</string>
++    <string name="sheet_filter_clear">Сбросить фильтр</string>
+     <string name="sheet_insert_row">Вставить строку</string>
+     <string name="sheet_insert_column">Вставить столбец</string>
+     <string name="sheet_clear">Очистить содержимое</string>
+diff --git a/android/app/src/main/res/values-tr/strings.xml b/android/app/src/main/res/values-tr/strings.xml
+index 52af61b..769b2f9 100644
+--- a/android/app/src/main/res/values-tr/strings.xml
++++ b/android/app/src/main/res/values-tr/strings.xml
+@@ -1054,6 +1054,17 @@
+     <string name="sheet_wrap">Metni kaydır</string>
+     <string name="sheet_percent">Yüzde</string>
+     <string name="sheet_comma">Binlik ayırıcı</string>
++    <string name="sheet_filter_toggle">Filtre</string>
++    <string name="sheet_filter_of">Sütun %1$s</string>
++    <string name="sheet_filter_order">Sıra</string>
++    <string name="sheet_filter_sort_asc">A\'dan Z\'ye sırala</string>
++    <string name="sheet_filter_sort_desc">Z\'den A\'ya sırala</string>
++    <string name="sheet_filter_values">Değerler</string>
++    <string name="sheet_filter_select_all">Tümünü seç</string>
++    <string name="sheet_filter_reading">Değerler okunuyor…</string>
++    <string name="sheet_filter_no_values">Bu sütun boş</string>
++    <string name="sheet_filter_blanks">(Boş)</string>
++    <string name="sheet_filter_clear">Filtreyi temizle</string>
+     <string name="sheet_insert_row">Satır ekle</string>
+     <string name="sheet_insert_column">Sütun ekle</string>
+     <string name="sheet_clear">İçeriği temizle</string>
+diff --git a/android/app/src/main/res/values-vi/strings.xml b/android/app/src/main/res/values-vi/strings.xml
+index 6e8b752..a60ee51 100644
+--- a/android/app/src/main/res/values-vi/strings.xml
++++ b/android/app/src/main/res/values-vi/strings.xml
+@@ -732,6 +732,17 @@
+     <string name="sheet_wrap">Xuống dòng tự động</string>
+     <string name="sheet_percent">Phần trăm</string>
+     <string name="sheet_comma">Dấu phân cách hàng nghìn</string>
++    <string name="sheet_filter_toggle">Lọc</string>
++    <string name="sheet_filter_of">Cột %1$s</string>
++    <string name="sheet_filter_order">Thứ tự</string>
++    <string name="sheet_filter_sort_asc">Sắp xếp A đến Z</string>
++    <string name="sheet_filter_sort_desc">Sắp xếp Z đến A</string>
++    <string name="sheet_filter_values">Giá trị</string>
++    <string name="sheet_filter_select_all">Chọn tất cả</string>
++    <string name="sheet_filter_reading">Đang đọc các giá trị…</string>
++    <string name="sheet_filter_no_values">Cột này trống</string>
++    <string name="sheet_filter_blanks">(Trống)</string>
++    <string name="sheet_filter_clear">Xóa bộ lọc</string>
+     <string name="sheet_insert_row">Chèn hàng</string>
+     <string name="sheet_insert_column">Chèn cột</string>
+     <string name="sheet_clear">Xóa nội dung</string>
+diff --git a/android/app/src/main/res/values-zh-rCN/strings.xml b/android/app/src/main/res/values-zh-rCN/strings.xml
+index d607a0a..cfaa714 100644
+--- a/android/app/src/main/res/values-zh-rCN/strings.xml
++++ b/android/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1055,6 +1055,17 @@
+     <string name="sheet_wrap">自动换行</string>
+     <string name="sheet_percent">百分比</string>
+     <string name="sheet_comma">千位分隔符</string>
++    <string name="sheet_filter_toggle">筛选</string>
++    <string name="sheet_filter_of">列 %1$s</string>
++    <string name="sheet_filter_order">顺序</string>
++    <string name="sheet_filter_sort_asc">按 A 到 Z 排序</string>
++    <string name="sheet_filter_sort_desc">按 Z 到 A 排序</string>
++    <string name="sheet_filter_values">值</string>
++    <string name="sheet_filter_select_all">全选</string>
++    <string name="sheet_filter_reading">正在读取值…</string>
++    <string name="sheet_filter_no_values">此列为空</string>
++    <string name="sheet_filter_blanks">（空白）</string>
++    <string name="sheet_filter_clear">清除筛选</string>
+     <string name="sheet_insert_row">插入行</string>
+     <string name="sheet_insert_column">插入列</string>
+     <string name="sheet_clear">清除内容</string>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 43abb6e..7e70ba7 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1066,6 +1066,17 @@
+     <string name="sheet_wrap">Wrap text</string>
+     <string name="sheet_percent">Percent</string>
+     <string name="sheet_comma">Thousands separator</string>
++    <string name="sheet_filter_toggle">Filter</string>
++    <string name="sheet_filter_of">Column %1$s</string>
++    <string name="sheet_filter_order">Order</string>
++    <string name="sheet_filter_sort_asc">Sort A to Z</string>
++    <string name="sheet_filter_sort_desc">Sort Z to A</string>
++    <string name="sheet_filter_values">Values</string>
++    <string name="sheet_filter_select_all">Select all</string>
++    <string name="sheet_filter_reading">Reading the values…</string>
++    <string name="sheet_filter_no_values">This column is empty</string>
++    <string name="sheet_filter_blanks">(Blanks)</string>
++    <string name="sheet_filter_clear">Clear filter</string>
+     <string name="sheet_insert_row">Insert row</string>
+     <string name="sheet_insert_column">Insert column</string>
+     <string name="sheet_clear">Clear contents</string>
+diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt
+new file mode 100644
+index 0000000..d9e9eed
+--- /dev/null
++++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt
+@@ -0,0 +1,97 @@
++package com.chethan616.clearpdf.ui.sheets
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * What a filter's list holds: the values a column shows, counted and in order, and which of them a
++ * column keeps. The grid and the engine both read the table through these, so they are checked
++ * here rather than by eye on a phone.
++ */
++class SheetFilterTest {
++    // a small table: row 0 titles, rows 1-4 data, columns 0-2
++    private val table = listOf(
++        listOf("Name", "Team", "Score"),
++        listOf("Ada", "Blue", "90"),
++        listOf("Bo", "Red", "70"),
++        listOf("Cy", "Blue", "100"),
++        listOf("Di", "", "80"),
++    )
++
++    private fun textOf(row: Int, col: Int): String = table[row][col]
++
++    private fun filter() = SheetFilter(headerRow = 0, firstRow = 1, lastRow = 4, firstCol = 0, lastCol = 2)
++
++    @Test
++    fun aNewFilterKeepsEverything() {
++        assertTrue(!filter().active)
++        assertTrue(filter().keepsAll(1))
++        assertEquals(null, filter().kept(1))
++    }
++
++    @Test
++    fun aColumnKeepsOnlyItsTickedValues() {
++        val f = filter().keeping(1, setOf("Blue"))
++        assertTrue(f.active)
++        assertEquals(setOf("Blue"), f.kept(1))
++        assertTrue(f.keepsAll(0))
++    }
++
++    @Test
++    fun nothingTickedKeepsNothing() {
++        val f = filter().keeping(1, emptySet())
++        assertTrue(f.active)
++        assertEquals(emptySet<String>(), f.kept(1))
++    }
++
++    @Test
++    fun untickingIsUndoneByKeepingEveryValue() {
++        val f = filter().keeping(1, setOf("Blue")).keeping(1, null)
++        assertTrue(!f.active)
++        assertEquals(null, f.kept(1))
++    }
++
++    @Test
++    fun aBlankIsAValueLikeAnyOther() {
++        val f = filter().keeping(1, setOf(""))
++        assertEquals(setOf(""), f.kept(1))
++    }
++
++    @Test
++    fun clearingKeepsTheTableAndDropsTheCriteria() {
++        val f = filter().keeping(1, setOf("Blue")).cleared()
++        assertTrue(!f.active)
++        assertEquals(0, f.headerRow)
++        assertEquals(4, f.lastRow)
++        assertEquals(0..2, f.columns)
++    }
++
++    @Test
++    fun theListOfValuesIsCountedAndInOrder() {
++        val values = distinctValues(1, 4, 1) { r, c -> textOf(r, c) }
++        assertEquals(listOf("", "Blue", "Red"), values.map { it.text })
++        assertEquals(listOf(1, 2, 1), values.map { it.count })
++    }
++
++    @Test
++    fun theListOfNumbersIsInNumberOrder() {
++        val values = distinctValues(1, 4, 2) { r, c -> textOf(r, c) }
++        // as text, "100" would come before "70"
++        assertEquals(listOf("70", "80", "90", "100"), values.map { it.text })
++    }
++
++    @Test
++    fun numbersWithThousandsSeparatorsAndPercentsAreNumbers() {
++        assertEquals(1200.0, filterNumber("1,200")!!, 0.0)
++        assertEquals(50.0, filterNumber("50%")!!, 0.0)
++        assertEquals(null, filterNumber("Ada"))
++        assertEquals(null, filterNumber(""))
++    }
++
++    @Test
++    fun textSortsWithoutRegardToCase() {
++        assertTrue(compareFilterValues("ada", "Bo") < 0)
++        assertEquals(0, compareFilterValues("ADA", "ada"))
++    }
++}
+diff --git a/engine/mobile/src/lib.rs b/engine/mobile/src/lib.rs
+index 93aed92..291e09a 100644
+--- a/engine/mobile/src/lib.rs
++++ b/engine/mobile/src/lib.rs
+@@ -1014,6 +1014,11 @@ impl MobileSession {
+         self.with_sheets(doc, |b| b.axes(sheet, row0, rows, col0, cols))
+     }
+ 
++    /// The filter saved on sheet `sheet` of workbook `doc`, when the file holds one.
++    pub fn sheet_autofilter(&self, doc: u64, sheet: u32) -> Result<Option<sheets::SheetFilterInfo>, MobileError> {
++        self.with_sheets(doc, |b| Ok(b.autofilter(sheet)))
++    }
++
+     /// The cells of a window of sheet `sheet` that show something, with their looks.
+     pub fn sheet_cells(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
+         self.with_sheets(doc, |b| b.cells(sheet, row0, rows, col0, cols))
+diff --git a/engine/mobile/src/sheets.rs b/engine/mobile/src/sheets.rs
+index a676c95..50f0b48 100644
+--- a/engine/mobile/src/sheets.rs
++++ b/engine/mobile/src/sheets.rs
+@@ -140,6 +140,28 @@ pub struct CellView {
+     pub bottom: CellEdge,
+ }
+ 
++/// A filter saved in the file, as Excel keeps one: the range it covers, whose first row holds the
++/// titles, and the values each of its columns keeps.
++#[derive(Debug, Clone, uniffi::Record)]
++pub struct SheetFilterInfo {
++    pub first_row: u32,
++    pub first_col: u32,
++    pub last_row: u32,
++    pub last_col: u32,
++    pub columns: Vec<SheetFilterColumn>,
++}
++
++/// One column of a saved filter. `applied` is false for a filter this app cannot work out (a
++/// colour, a top ten, a date): its column is known, its rows are left as the file has them.
++#[derive(Debug, Clone, uniffi::Record)]
++pub struct SheetFilterColumn {
++    /// The column in the sheet (not an offset in the filter's range).
++    pub col: u32,
++    pub values: Vec<String>,
++    pub blanks: bool,
++    pub applied: bool,
++}
++
+ /// Merged cells, rows `row0..=row1`, columns `col0..=col1`.
+ #[derive(Debug, Clone, Copy, uniffi::Record)]
+ pub struct CellSpan {
+@@ -201,6 +223,28 @@ impl SheetBook {
+         self.lock().active().map(|d| d.wb.clone()).unwrap_or_default()
+     }
+ 
++    /// The filter saved on `sheet`, if the file holds one.
++    pub(crate) fn autofilter(&self, sheet: u32) -> Option<SheetFilterInfo> {
++        let wb = self.wb();
++        let s = wb.sheets.get(sheet as usize)?;
++        let af = s.autofilter.as_ref()?;
++        let mut columns = Vec::with_capacity(af.criteria.len());
++        for (offset, crit) in &af.criteria {
++            let (values, blanks, applied) = match crit {
++                gridcraft_engine::model::FilterCriterion::Values { values, blanks } => (values.clone(), *blanks, true),
++                _ => (Vec::new(), false, false),
++            };
++            columns.push(SheetFilterColumn { col: af.range.start.col.saturating_add(*offset), values, blanks, applied });
++        }
++        Some(SheetFilterInfo {
++            first_row: af.range.start.row,
++            first_col: af.range.start.col,
++            last_row: af.range.end.row,
++            last_col: af.range.end.col,
++            columns,
++        })
++    }
++
+     /// Run GridCraft command `command` with `params` on the cells of `area` on sheet `sheet` (they
+     /// are selected first, as a tap selects them in the app): the Home tab's formatting, `cell.set`,
+     /// inserting and deleting rows and columns, `edit.undo` and `edit.redo`, and the rest.
