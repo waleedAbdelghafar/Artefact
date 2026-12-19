@@ -29,9 +29,9 @@ fn proof_dir() -> PathBuf {
     dir
 }
 
-fn fixture() -> Arc<Vec<u8>> {
-    let path = std::env::var("ARABIC_SUBSET_PDF").unwrap_or_else(|_| "target/proof/arabic-subset.pdf".into());
-    Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}")))
+fn fixture() -> Option<Arc<Vec<u8>>> {
+    let path = std::env::var("ARABIC_SUBSET_PDF").ok()?;
+    Some(Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))))
 }
 
 /// The page as a PPM (P6): this test binary has no image crate, and the workflow turns it into a
@@ -53,8 +53,17 @@ fn render(bytes: Arc<Vec<u8>>, path: &Path) {
 
 #[test]
 fn arabic_subset_proof() {
+    // A plain `cargo test` has neither the fixture nor the bundled faces: skip, as the document
+    // font tests do, rather than fail a run that never meant to prove this.
+    let Some(original) = fixture() else {
+        eprintln!("set ARABIC_SUBSET_PDF to the fixture to run this proof");
+        return;
+    };
+    if pdfcraft_fonts::embedding::matching_faces("Cairo").is_empty() {
+        eprintln!("set CRAFT_FONTS_DIR to a checkout with the bundled Cairo to run this proof");
+        return;
+    }
     let dir = proof_dir();
-    let original = fixture();
     render(original.clone(), &dir.join("before.ppm"));
 
     let mut s = Session::new();
