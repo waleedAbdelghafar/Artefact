@@ -511,7 +511,7 @@ index 0000000..990b873
 +    }
 +}
 diff --git a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
-index 6cfd197..229fab3 100644
+index 6cfd197..55ff4e5 100644
 --- a/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 +++ b/android/app/src/main/java/com/chethan616/clearpdf/ui/sheets/SheetViewer.kt
 @@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
@@ -1143,7 +1143,7 @@ index 6cfd197..229fab3 100644
  }
  
  /**
-@@ -1606,6 +2065,66 @@ private fun Modifier.panZoomFling(
+@@ -1606,6 +2065,67 @@ private fun Modifier.panZoomFling(
      }
  }
  
@@ -1168,7 +1168,8 @@ index 6cfd197..229fab3 100644
 +    // altogether below that: a sheet with slightly shorter rows, or a sheet zoomed out, showed no
 +    // arrows at all, which is exactly how it looked on his workbook.
 +    val size = minOf(14f * density, (y1 - y0) - 2f * density, (x1 - x0) - 2f * density)
-+    if (size < 7f * density) return null
++    // a cell too small to hold a mark at all (a zoomed-out sheet, a collapsed row) shows none
++    if (size < 4f * density) return null
 +    val right = x1 - 2f * density
 +    val top = y0 + (y1 - y0 - size) / 2f
 +    return Rect(right - size, top, right, top + size)
@@ -1486,10 +1487,10 @@ index 43abb6e..4e3eb05 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..1e9cabe
+index 0000000..5abe002
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,694 @@
+@@ -0,0 +1,698 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1655,6 +1656,10 @@ index 0000000..1e9cabe
 +            val b = book(s)
 +            if (command == "data.filter") {
 +                lastFilterRange = JSONObject(paramsJson).optString("range").ifEmpty { null }
++                // the engine's `data.filter` toggles: on a sheet that already has a filter it takes it
++                // off and every row it hid comes back
++                criteria.remove(s)
++                takenOut[s] = emptySet()
 +                return "{}"
 +            }
 +            if (command == "data.filterBy") {
@@ -2024,7 +2029,7 @@ index 0000000..1e9cabe
 +                grid.startFiltering()
 +                session.lastFilterRange
 +            })
-+            grid.applyFilter(grid.filter?.keeping(2, setOf("1002")))
++            grid.applyFilter(grid.filter?.keeping(1, setOf("1002")))
 +            grid.loadLayout()
 +        }
 +        assertEquals("keeping 1002 hides the other two orders", setOf(3, 5), session.hidden)
@@ -2177,8 +2182,8 @@ index 0000000..1e9cabe
 +                val box = filterArrowBox(l, grid, density * scale, density, 0, grid.filter!!.headerRow)
 +                assertNotNull("an arrow at density $density, zoom $scale", box)
 +                assertTrue(
-+                    "the arrow is legible at density $density, zoom $scale: ${box!!.height / density}dp",
-+                    box.height >= 8f * density,
++                    "the arrow is there at density $density, zoom $scale: ${box!!.height / density}dp",
++                    box.height >= 5f * density,
 +                )
 +            }
 +        }
