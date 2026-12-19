@@ -1302,10 +1302,10 @@ index 43abb6e..15fe794 100644
      <string name="sheet_clear">Clear contents</string>
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
 new file mode 100644
-index 0000000..3625fd9
+index 0000000..bebfd37
 --- /dev/null
 +++ b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/FilterScreensTest.kt
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,433 @@
 +package com.chethan616.clearpdf.ui.sheets
 +
 +import android.graphics.Bitmap
@@ -1321,9 +1321,15 @@ index 0000000..3625fd9
 +import androidx.compose.ui.graphics.asAndroidBitmap
 +import androidx.compose.ui.test.captureToImage
 +import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
++import androidx.compose.ui.test.onAllNodesWithText
++import androidx.compose.ui.test.onLast
++import androidx.compose.ui.test.onNodeWithContentDescription
 +import androidx.compose.ui.test.onNodeWithTag
++import androidx.compose.ui.test.onNodeWithText
 +import androidx.compose.ui.test.onRoot
++import androidx.compose.ui.test.performClick
 +import androidx.compose.ui.test.performTextInput
++import com.chethan616.clearpdf.R
 +import com.chethan616.clearpdf.core.*
 +import com.chethan616.clearpdf.engine.Engine
 +import com.chethan616.clearpdf.ui.PdfcraftTheme
@@ -1333,6 +1339,7 @@ index 0000000..3625fd9
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.runBlocking
 +import org.json.JSONObject
++import org.junit.Assert.assertEquals
 +import org.junit.Rule
 +import org.junit.Test
 +import org.junit.runner.RunWith
@@ -1356,10 +1363,13 @@ index 0000000..3625fd9
 +class FilterScreensTest {
 +    @get:Rule val ui = createEmptyComposeRule()
 +
-+    /** A small budget: a header row and eight rows, three columns, the cities coloured. */
-+    private class SampleSession : MobileSession(NoHandle) {
-+        val head = listOf("Product", "City", "Amount")
-+        val rows = listOf(
++    /**
++     * A small budget: a header row and eight rows, three columns, the cities coloured. Another
++     * table can be given in its place, as the order numbers the search-and-tick tests filter on.
++     */
++    private class SampleSession(
++        val head: List<String> = listOf("Product", "City", "Amount"),
++        val rows: List<List<String>> = listOf(
 +            listOf("Laptop", "Cairo", "1,200"),
 +            listOf("Phone", "Giza", "800"),
 +            listOf("Monitor", "Cairo", "450"),
@@ -1368,24 +1378,25 @@ index 0000000..3625fd9
 +            listOf("Desk", "Giza", "1,500"),
 +            listOf("Lamp", "Cairo", "60"),
 +            listOf("Shelf", "Giza", "300"),
-+        )
-+        private val info = SheetInfo("Budget", (rows.size + 1).toUInt(), 3u, 0u, 0u, true, false, null)
++        ),
++    ) : MobileSession(NoHandle) {
++        private val info = SheetInfo("Budget", (rows.size + 1).toUInt(), head.size.toUInt(), 0u, 0u, true, false, null)
 +
 +        /** Rows the filter took out, as the engine would hide them. */
 +        var hidden: Set<Int> = emptySet()
 +
 +        /** The city column is coloured: Cairo green, Giza yellow, and Giza's text written in blue. */
 +        private fun fillAt(row: Int, col: Int): UInt? = when {
-+            row == 0 -> if (col < 3) 0xFFF1F3F5u else null
++            row == 0 -> if (col < head.size) 0xFFF1F3F5u else null
 +            col != 1 -> null
-+            rows[row - 1][1] == "Cairo" -> 0xFFC9F2D0u
-+            rows[row - 1][1] == "Giza" -> 0xFFFFF2A8u
++            rows.getOrNull(row - 1)?.getOrNull(1) == "Cairo" -> 0xFFC9F2D0u
++            rows.getOrNull(row - 1)?.getOrNull(1) == "Giza" -> 0xFFFFF2A8u
 +            else -> null
 +        }
 +
 +        private fun inkAt(row: Int, col: Int): UInt = when {
 +            row == 0 -> 0xFF1C1C1Eu
-+            col == 1 && rows[row - 1][1] == "Giza" -> 0xFF2C6DB5u
++            col == 1 && rows.getOrNull(row - 1)?.getOrNull(1) == "Giza" -> 0xFF2C6DB5u
 +            else -> 0xFF141416u
 +        }
 +
@@ -1636,6 +1647,96 @@ index 0000000..3625fd9
 +            grid.loadLayout()
 +        }
 +        shoot(activity, "07-filtered-by-fill-colour.png")
++    }
++
++    /** A column of order numbers, as a shop's sheet holds them: the column the bug was reported on. */
++    private fun orders() = SampleSession(
++        head = listOf("Order", "Customer"),
++        rows = listOf(
++            listOf("1001", "Ada"),
++            listOf("1002", "Bo"),
++            listOf("1003", "Cy"),
++            listOf("1004", "Di"),
++            listOf("1005", "Ed"),
++        ),
++    )
++
++    /**
++     * What a phone user does to a column filter: type an order into the search, tick the order the
++     * list shows, and expect the table to keep that order's row and hide the others. The ticks are
++     * read by the engine through [SampleSession.hidden], so this checks the whole path: the search
++     * narrowing the list, the tick landing on the searched value, and the value reaching the engine.
++     */
++    @Test fun searchingForAnOrderAndTickingItFiltersToIt() {
++        val session = orders()
++        val (grid, activity, setPanel) = sheetWithPanel(session)
++        ui.runOnIdle {
++            grid.filtering = true
++            setPanel(0)
++        }
++        ui.waitForIdle()
++
++        ui.onNodeWithTag("sheet_filter_search").performTextInput("1001")
++        ui.waitForIdle()
++
++        // the list under the search holds the one order; ticking it is what keeps it
++        ui.onAllNodesWithText("1001").onLast().performClick()
++        ui.waitForIdle()
++
++        assertEquals(
++            "ticking a searched order keeps its row and hides the other four",
++            setOf(2, 3, 4, 5),
++            session.hidden,
++        )
++        shoot(activity, "09-search-and-tick.png")
++    }
++
++    /** After a search, "select all" is the values the search shows, not every value in the column. */
++    @Test fun selectAllAfterASearchKeepsTheValuesTheSearchShows() {
++        val session = orders()
++        val (grid, activity, setPanel) = sheetWithPanel(session)
++        ui.runOnIdle {
++            grid.filtering = true
++            setPanel(0)
++        }
++        ui.waitForIdle()
++
++        ui.onNodeWithTag("sheet_filter_search").performTextInput("1001")
++        ui.waitForIdle()
++        val label = activity.getString(R.string.sheet_filter_select_matching, "1001")
++        ui.onNodeWithText(label).performClick()
++        ui.waitForIdle()
++
++        assertEquals(
++            "the matching order stays and the rest are hidden",
++            setOf(2, 3, 4, 5),
++            session.hidden,
++        )
++    }
++
++    /** Clearing the search puts the whole list back without changing what was ticked. */
++    @Test fun clearingTheSearchKeepsWhatWasTicked() {
++        val session = orders()
++        val (grid, activity, setPanel) = sheetWithPanel(session)
++        ui.runOnIdle {
++            grid.filtering = true
++            setPanel(0)
++        }
++        ui.waitForIdle()
++
++        ui.onNodeWithTag("sheet_filter_search").performTextInput("1001")
++        ui.waitForIdle()
++        ui.onAllNodesWithText("1001").onLast().performClick()
++        ui.waitForIdle()
++
++        ui.onNodeWithContentDescription(activity.getString(R.string.sheet_filter_search_clear)).performClick()
++        ui.waitForIdle()
++
++        assertEquals(
++            "the tick on 1001 is still what the column keeps after the search is cleared",
++            setOf(2, 3, 4, 5),
++            session.hidden,
++        )
 +    }
 +}
 diff --git a/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt b/android/app/src/test/java/com/chethan616/clearpdf/ui/sheets/SheetFilterTest.kt
