@@ -1469,7 +1469,7 @@ index 93aed92..6fad576 100644
      pub fn sheet_cells(&self, doc: u64, sheet: u32, row0: u32, rows: u32, col0: u32, cols: u32) -> Result<Vec<CellView>, MobileError> {
          self.with_sheets(doc, |b| b.cells(sheet, row0, rows, col0, cols))
 diff --git a/engine/mobile/src/sheets.rs b/engine/mobile/src/sheets.rs
-index a676c95..727af89 100644
+index a676c95..b80eb09 100644
 --- a/engine/mobile/src/sheets.rs
 +++ b/engine/mobile/src/sheets.rs
 @@ -6,7 +6,7 @@
@@ -1539,7 +1539,7 @@ index a676c95..727af89 100644
      /// Run GridCraft command `command` with `params` on the cells of `area` on sheet `sheet` (they
      /// are selected first, as a tap selects them in the app): the Home tab's formatting, `cell.set`,
      /// inserting and deleting rows and columns, `edit.undo` and `edit.redo`, and the rest.
-@@ -214,6 +258,30 @@ impl SheetBook {
+@@ -214,6 +258,31 @@ impl SheetBook {
          s.execute(command, params).map_err(err)
      }
  
@@ -1557,7 +1557,8 @@ index a676c95..727af89 100644
 +            // the workbook is shared with the last save and with readers: it is copied here, so the
 +            // filter is a change the file will be saved with
 +            let wb = std::sync::Arc::make_mut(&mut d.wb);
-+            let sh = wb.sheets.get_mut(sheet as usize).ok_or_else(|| MobileError::Command("no such sheet".into()))?;
++            let held = wb.sheets.get_mut(sheet as usize).ok_or_else(|| MobileError::Command("no such sheet".into()))?;
++            let sh = std::sync::Arc::make_mut(held);
 +            let af = sh.autofilter.as_mut().ok_or_else(|| MobileError::Command("the sheet has no filter to colour".into()))?;
 +            let off = col.saturating_sub(af.range.start.col);
 +            af.criteria.retain(|(o, _)| *o != off);
