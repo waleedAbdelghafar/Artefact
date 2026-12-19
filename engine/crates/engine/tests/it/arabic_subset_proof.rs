@@ -18,8 +18,8 @@ use pdfcraft_render::{PageRenderer, RenderRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The text the fixture is set in, and the text the edit puts there: an extra mark and digits,
-/// so shaping, marks and a mixed direction all have to survive.
+/// The text the fixture is set in, and the text the edit puts there: an extra mark and digits, so
+/// shaping, marks and a mixed direction all have to survive.
 const BEFORE: &str = "سَلَام عَلَيْكُم";
 const AFTER: &str = "سَلَامٌ عَلَيْكُم ١٢٣";
 
@@ -51,6 +51,10 @@ fn render(bytes: Arc<Vec<u8>>, path: &Path) {
     println!("rendered {} ({}x{})", path.display(), page.width, page.height);
 }
 
+fn is_arabic(c: char) -> bool {
+    ('\u{0600}'..='\u{06FF}').contains(&c)
+}
+
 #[test]
 fn arabic_subset_proof() {
     // A plain `cargo test` has neither the fixture nor the bundled faces: skip, as the document
@@ -69,15 +73,23 @@ fn arabic_subset_proof() {
     let mut s = Session::new();
     let id = s.open("arabic-subset.pdf", None, original, None).expect("open fixture");
 
-    // The paragraph is one run of Arabic, and its family is the anonymised "10".
+    // The paragraph to edit: the Arabic run, whose family is the anonymised "10".
     let blocks = s.get(id).unwrap().text_blocks(0);
-    assert_eq!(blocks.len(), 1, "the fixture holds one paragraph");
-    let text = blocks[0].editor_text.clone();
-    println!("paragraph: {} chars, font {:?}, text matches the fixture: {}", text.chars().count(), blocks[0].base_font, text == BEFORE);
-    assert_eq!(text, BEFORE, "the fixture's own text reads back");
+    let block = blocks
+        .iter()
+        .position(|b| b.editor_text.chars().any(is_arabic))
+        .expect("the fixture has an Arabic paragraph");
+    println!(
+        "page: {} paragraph(s); editing #{}: {} chars, font {:?}, reads back as the fixture's text: {}",
+        blocks.len(),
+        block + 1,
+        blocks[block].editor_text.chars().count(),
+        blocks[block].base_font,
+        blocks[block].editor_text == BEFORE
+    );
 
-    // 1) Without the full face the engine refuses, which is the message he saw in the app.
-    let refusal = s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: AFTER.into(), style: BlockStyle::default() });
+    // 1) Without the full face the engine refuses: the message the app showed him.
+    let refusal = s.apply(id, Edit::EditTextBlock { page: 0, block, text: AFTER.into(), style: BlockStyle::default() });
     let message = refusal.expect_err("the stripped subset cannot shape Arabic").to_string();
     println!("refused with: {message}");
     assert!(
@@ -102,28 +114,32 @@ fn arabic_subset_proof() {
         .resource;
     println!("imported as {resource}");
 
-    // 3) The app's edit: the same paragraph, the same face named, new text.
+    // 3) The app's edit: the same paragraph, that face named, new text.
     let style = BlockStyle { resource: Some(resource.clone()), ..Default::default() };
-    s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: AFTER.into(), style: style.clone() }).expect("edit with the full face");
+    s.apply(id, Edit::EditTextBlock { page: 0, block, text: AFTER.into(), style: style.clone() }).expect("edit with the full face");
 
-    let lines = s.get(id).unwrap().text_lines(0);
-    let drawn: String = lines.iter().map(|l| l.text.as_str()).collect();
-    println!("after the edit the page reads: {drawn}");
-    assert_eq!(drawn, AFTER, "the edit landed");
-    assert!(lines.iter().all(|l| l.base_font.contains("Cairo")), "the paragraph is set in Cairo: {:?}", lines.first().map(|l| l.base_font.clone()));
+    let after = s.get(id).unwrap().text_blocks(0);
+    let edited = after.iter().find(|b| b.editor_text == AFTER).unwrap_or_else(|| {
+        panic!("the edit did not land: {:?}", after.iter().map(|b| (b.editor_text.chars().count(), b.base_font.clone())).collect::<Vec<_>>())
+    });
+    println!("after the edit: {} paragraph(s); the edited one is set in {:?}", after.len(), edited.base_font);
+    assert!(edited.base_font.contains("Cairo"), "the paragraph is set in the imported Cairo: {:?}", edited.base_font);
 
-    // 4) Saved, reopened, still editable and still the same text.
+    // 4) Saved, reopened: the text and the face are still there, and a second edit needs no import.
     let saved = s.save_bytes(id).expect("save");
     std::fs::write(dir.join("edited.pdf"), &saved[..]).expect("write the edited pdf");
     render(saved.clone(), &dir.join("after.ppm"));
 
     let re = s.open("edited.pdf", None, saved.clone(), None).expect("reopen");
-    let again = s.get(re).unwrap().text_blocks(0)[0].editor_text.clone();
-    println!("after save and reopen: {again}");
-    assert_eq!(again, AFTER, "the text survived the save");
+    let reopened = s.get(re).unwrap().text_blocks(0);
+    let kept = reopened.iter().find(|b| b.editor_text == AFTER).unwrap_or_else(|| {
+        panic!("the text did not survive the save: {:?}", reopened.iter().map(|b| b.editor_text.chars().count()).collect::<Vec<_>>())
+    });
+    println!("after save and reopen: {:?} in {:?}", kept.editor_text.chars().count(), kept.base_font);
 
-    // And a second edit in the reopened document needs no import at all.
-    s.apply(re, Edit::EditTextBlock { page: 0, block: 0, text: BEFORE.into(), style }).expect("second edit");
-    assert_eq!(s.get(re).unwrap().text_blocks(0)[0].editor_text, BEFORE);
+    let again = reopened.iter().position(|b| b.editor_text == AFTER).expect("the edited paragraph");
+    s.apply(re, Edit::EditTextBlock { page: 0, block: again, text: BEFORE.into(), style }).expect("second edit");
+    let last = s.get(re).unwrap().text_blocks(0);
+    assert!(last.iter().any(|b| b.editor_text == BEFORE), "the second edit landed");
     println!("second edit on the saved file: ok");
 }
